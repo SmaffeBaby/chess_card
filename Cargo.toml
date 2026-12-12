@@ -1,0 +1,20 @@
+[workspace]
+members = ["apps/server", "crates/*"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+shakmaty = "=0.30.0" # Newer patches require Rust 1.95+; image uses 1.93.
+
+# Keep local linking small on Docker Desktop machines with limited RAM.
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

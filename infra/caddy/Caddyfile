@@ -1,0 +1,13 @@
+https://localhost:3443 {
+    tls /certs/localhost.pem /certs/localhost-key.pem
+    handle /api/* {
+        reverse_proxy server:3000
+    }
+    handle {
+        reverse_proxy web:5173
+    }
+}
+https://localhost:8443 {
+    tls /certs/localhost.pem /certs/localhost-key.pem
+    reverse_proxy host.docker.internal:8000
+}

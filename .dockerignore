@@ -1,0 +1,9 @@
+**/node_modules
+**/dist
+target
+.git
+.idea
+.env
+**/.env
+.certs
+infra/supabase/runtime

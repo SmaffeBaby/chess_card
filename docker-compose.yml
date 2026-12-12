@@ -1,0 +1,83 @@
+name: chess-platform
+services:
+  proxy:
+    image: caddy:2.10-alpine
+    ports:
+      - "127.0.0.1:3443:3443"
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./.certs:/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      web:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+  web:
+    image: node:24-bookworm-slim
+    working_dir: /app
+    command: sh -c "npm ci --no-audit --no-fund && npm run dev"
+    init: true
+    environment:
+      DEV_HTTPS: "true"
+      CHOKIDAR_USEPOLLING: "true"
+      API_PROXY_TARGET: http://server:3000
+    volumes:
+      - ./apps/web:/app
+      - web_node_modules:/app/node_modules
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      start_period: 60s
+      retries: 30
+    expose:
+      - "5173"
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: dev
+    init: true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: "3000"
+      CARGO_TARGET_DIR: /app/target
+      CARGO_BUILD_JOBS: "2"
+    working_dir: /app
+    command: cargo run -p chess-server --locked
+    volumes:
+      - .:/app
+      - cargo_registry:/usr/local/cargo/registry
+      - cargo_git:/usr/local/cargo/git
+      - cargo_target:/app/target
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      start_period: 180s
+      retries: 60
+    expose:
+      - "3000"
+  redis:
+    image: redis:7-alpine
+    profiles: [cache]
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+volumes:
+  web_node_modules:
+  cargo_registry:
+  cargo_git:
+  cargo_target:
+  caddy_data:
+  caddy_config:
+  redis_data:

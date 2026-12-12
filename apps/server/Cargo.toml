@@ -1,0 +1,19 @@
+[package]
+name = "chess-server"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tower-http = { version = "0.6", features = ["trace", "cors", "fs"] }
+jsonwebtoken = { version = "10", features = ["rust_crypto"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+utoipa = { version = "5", features = ["axum_extras"] }
+chess-core = { path = "../../crates/chess-core" }
+game-manager = { path = "../../crates/game-manager" }
+protocol = { path = "../../crates/protocol" }
+database = { path = "../../crates/database" }

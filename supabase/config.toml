@@ -1,0 +1,15 @@
+# Только для отдельного workflow Supabase CLI (supabase start).
+# Self-hosted Docker использует infra/supabase/runtime/.env и официальный compose.
+project_id = "chess-platform"
+[api]
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+[db]
+port = 54322
+major_version = 17
+[studio]
+port = 54323
+[auth]
+site_url = "https://localhost:3443"
+additional_redirect_urls = ["https://localhost:3443/**"]

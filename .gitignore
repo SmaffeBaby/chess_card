@@ -1,0 +1,13 @@
+node_modules/
+dist/
+target/
+.idea/
+.env
+.env.*
+!.env.example
+*.pem
+.certs/
+infra/supabase/runtime/
+.DS_Store
+*.tsbuildinfo
+__pycache__/

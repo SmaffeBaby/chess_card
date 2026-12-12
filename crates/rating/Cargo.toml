@@ -1,0 +1,4 @@
+[package]
+name = "rating"
+version.workspace = true
+edition.workspace = true

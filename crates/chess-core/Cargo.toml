@@ -1,0 +1,6 @@
+[package]
+name = "chess-core"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+shakmaty.workspace = true
