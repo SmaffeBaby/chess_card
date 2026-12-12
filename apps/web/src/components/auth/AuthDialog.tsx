@@ -71,7 +71,7 @@ export function AuthDialog({ initialMode, onClose }: { initialMode: AuthMode; on
     <div className="mb-5 flex items-start justify-between gap-3">
       <div>
         <h2 id="auth-title" className="text-2xl font-semibold">{step === 'code' ? 'Подтвердите почту' : mode === 'register' ? 'Регистрация' : 'Вход'}</h2>
-        <p className="mt-2 text-sm leading-relaxed opacity-65">{step === 'code' ? `Введите шестизначный код из письма на ${email.trim()}. Код действует 10 минут.` : mode === 'register' ? 'Создайте аккаунт Chess-Card.' : 'Рады видеть вас за доской.'}</p>
+        <p className="mt-2 text-sm leading-relaxed opacity-65">{step === 'code' ? `Введите шестизначный код из письма на ${email.trim()}. Код действует 10 минут.` : mode === 'register' ? 'Создайте аккаунт Deckmate.' : 'Рады видеть вас за доской.'}</p>
       </div>
       <Button variant="outline" size="sm" aria-label="Закрыть окно авторизации" onClick={onClose}><X size={18} /></Button>
     </div>

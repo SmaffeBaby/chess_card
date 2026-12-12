@@ -6,7 +6,7 @@ assert.equal((await fetch(`${base}/api/me`)).status, 401);
 assert.equal((await fetch(`${base}/api/does-not-exist`)).status, 404);
 const doc = await (await fetch(`${base}/api/openapi.json`)).json();
 assert.ok(doc.paths['/api/health']);
-assert.ok((await (await fetch(base)).text()).includes('Chess Platform'));
+assert.match(await (await fetch(base)).text(), /<title>Deckmate\b/);
 const ws = new WebSocket(base.replace(/^http/, 'ws') + '/api/ws');
 const queue = [];
 let waiter;
