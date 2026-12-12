@@ -205,6 +205,8 @@ dependencies = [
 name = "chess-core"
 version = "0.1.0"
 dependencies = [
+ "rand 0.9.5",
+ "serde",
  "shakmaty",
 ]
 
@@ -1417,6 +1419,7 @@ dependencies = [
 name = "protocol"
 version = "0.1.0"
 dependencies = [
+ "chess-core",
  "serde",
 ]
 

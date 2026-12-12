@@ -1,4 +1,7 @@
 use shakmaty::{CastlingMode, Chess, EnPassantMode, Position, fen::Fen, uci::UciMove};
+mod card_game;
+pub mod cards;
+pub use card_game::{CardGame, GameView};
 
 #[derive(Default)]
 pub struct Board {

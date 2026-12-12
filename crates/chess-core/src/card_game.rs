@@ -1,0 +1,538 @@
+use crate::cards::{Card, Deck, Rank};
+use serde::Serialize;
+use shakmaty::{
+    Board, CastlingMode, Chess, Color, EnPassantMode, FromSetup, Piece, Position, Role, Square,
+    fen::Fen, uci::UciMove,
+};
+
+#[derive(Clone)]
+struct State {
+    position: Chess,
+    deck: Deck,
+    active: Option<Card>,
+    remaining: u8,
+    captured: Vec<Piece>,
+    outcome: Option<String>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            position: Chess::default(),
+            deck: Deck::default(),
+            active: None,
+            remaining: 0,
+            captured: Vec::new(),
+            outcome: None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct CardGame {
+    state: State,
+    past: Vec<State>,
+    future: Vec<State>,
+}
+
+#[derive(Serialize)]
+pub struct RestoreOption {
+    pub role: String,
+    pub square: String,
+    pub piece: String,
+}
+
+#[derive(Serialize)]
+pub struct GameView {
+    pub fen: String,
+    pub legal_moves: Vec<String>,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub active_card: Option<Card>,
+    pub moves_remaining: u8,
+    pub deck_remaining: usize,
+    pub discard_count: usize,
+    pub last_discard: Option<Card>,
+    pub shuffle_count: u32,
+    pub can_draw: bool,
+    pub in_check: bool,
+    pub restore_options: Vec<RestoreOption>,
+    pub outcome: Option<String>,
+}
+
+fn from_setup(setup: shakmaty::Setup) -> Result<Chess, String> {
+    Chess::from_setup(setup, CastlingMode::Standard)
+        .or_else(|e| e.ignore_impossible_check())
+        .or_else(|e| e.ignore_too_much_material())
+        .map_err(|_| "После действия король должен быть в безопасности".into())
+}
+
+impl CardGame {
+    fn checkpoint(&mut self) {
+        self.past.push(self.state.clone());
+        self.future.clear();
+    }
+    fn finish_card(&mut self) {
+        if let Some(card) = self.state.active.take() {
+            self.state.deck.discard.push(card);
+        }
+        self.state.remaining = 0;
+    }
+    pub fn view(&self) -> GameView {
+        let s = &self.state;
+        GameView {
+            fen: Fen::from_position(&s.position, EnPassantMode::Legal).to_string(),
+            legal_moves: if s.active.is_some() && s.outcome.is_none() {
+                s.position
+                    .legal_moves()
+                    .iter()
+                    .map(|m| UciMove::from_move(*m, CastlingMode::Standard).to_string())
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            can_undo: !self.past.is_empty(),
+            can_redo: !self.future.is_empty(),
+            active_card: s.active,
+            moves_remaining: s.remaining,
+            deck_remaining: s.deck.draw.len(),
+            discard_count: s.deck.discard.len(),
+            last_discard: s.deck.discard.last().copied(),
+            shuffle_count: s.deck.shuffles,
+            can_draw: s.active.is_none() && s.outcome.is_none(),
+            in_check: s.position.is_check(),
+            restore_options: self.restore_options(),
+            outcome: s.outcome.clone(),
+        }
+    }
+    pub fn draw_card(&mut self) -> Result<(), String> {
+        if self.state.active.is_some() || self.state.outcome.is_some() {
+            return Err("Сначала завершите розыгрыш текущей карты".into());
+        }
+        self.checkpoint();
+        let card = self
+            .state
+            .deck
+            .take()
+            .expect("the 28 cards are in draw or discard");
+        self.state.remaining = card.rank.moves();
+        self.state.active = Some(card);
+        // A face card may still save a checked king by restoring a blocking piece.
+        if self.state.position.legal_moves().is_empty() && self.restore_options().is_empty() {
+            self.state.outcome = Some(
+                if self.state.position.is_check() {
+                    if self.state.position.turn() == Color::White {
+                        "Мат. Победили чёрные."
+                    } else {
+                        "Мат. Победили белые."
+                    }
+                } else {
+                    "Пат. Ничья."
+                }
+                .into(),
+            );
+            self.finish_card();
+        }
+        Ok(())
+    }
+    /// Returns the number of forfeited moves when confirmation is required.
+    /// The position and history remain unchanged until the move is confirmed.
+    pub fn play(&mut self, uci: &str, confirm_check: bool) -> Result<Option<u8>, String> {
+        if self.state.active.is_none() || self.state.outcome.is_some() {
+            return Err("В начале хода вытяните карту".into());
+        }
+        let uci: UciMove = uci.parse().map_err(|_| "Некорректный UCI".to_string())?;
+        let m = uci
+            .to_move(&self.state.position)
+            .map_err(|_| "Нелегальный ход".to_string())?;
+        let mut next = self.state.position.clone();
+        next.play_unchecked(m);
+        let checking = next.is_check();
+        if checking && self.state.remaining > 1 && !confirm_check {
+            return Ok(Some(self.state.remaining - 1));
+        }
+        let remaining = self.state.remaining - 1;
+        let mut keep_turn = false;
+        if remaining > 0 && !checking {
+            let mut setup = next.to_setup(EnPassantMode::Always);
+            setup.swap_turn();
+            let continued = from_setup(setup)?;
+            if !continued.legal_moves().is_empty() {
+                next = continued;
+                keep_turn = true;
+            }
+        }
+        self.checkpoint();
+        if let Some(role) = m.capture() {
+            self.state.captured.push(Piece {
+                color: self.state.position.turn().other(),
+                role,
+            });
+        }
+        self.state.position = next;
+        self.state.remaining = remaining;
+        if !keep_turn {
+            self.finish_card();
+        }
+        Ok(None)
+    }
+    fn restored_position(&self, role: Role, square: Square) -> Result<Chess, String> {
+        let s = &self.state;
+        let card = s.active.ok_or("Сначала вытяните карту")?;
+        if s.outcome.is_some()
+            || !card.rank.can_restore()
+            || (role == Role::Queen && card.rank != Rank::K)
+            || role == Role::King
+        {
+            return Err("Эта карта не позволяет восстановить выбранную фигуру".into());
+        }
+        let piece = Piece {
+            role,
+            color: s.position.turn(),
+        };
+        if !s.captured.contains(&piece) {
+            return Err("Такой потерянной фигуры нет".into());
+        }
+        if Board::new().piece_at(square) != Some(piece)
+            || s.position.board().piece_at(square).is_some()
+        {
+            return Err("Выберите свободную исходную клетку этой фигуры".into());
+        }
+        let mut setup = s.position.to_setup(EnPassantMode::Always);
+        setup.board.set_piece_at(square, piece);
+        setup.halfmoves = 0;
+        // Restoring consumes the card. Castling rights are never restored.
+        setup.swap_turn();
+        if s.position.turn() == Color::Black {
+            setup.fullmoves = setup.fullmoves.saturating_add(1);
+        }
+        from_setup(setup)
+    }
+    fn restore_options(&self) -> Vec<RestoreOption> {
+        if self.state.outcome.is_some() {
+            return Vec::new();
+        }
+        Board::new()
+            .iter()
+            .filter_map(|(square, piece)| {
+                self.restored_position(piece.role, square)
+                    .ok()
+                    .map(|_| RestoreOption {
+                        role: piece.role.char().to_string(),
+                        square: square.to_string(),
+                        piece: format!(
+                            "{}{}",
+                            if piece.color == Color::White {
+                                "w"
+                            } else {
+                                "b"
+                            },
+                            piece.role.upper_char()
+                        ),
+                    })
+            })
+            .collect()
+    }
+    pub fn restore(&mut self, role: &str, square: &str) -> Result<(), String> {
+        let role = match role {
+            "p" => Role::Pawn,
+            "n" => Role::Knight,
+            "b" => Role::Bishop,
+            "r" => Role::Rook,
+            "q" => Role::Queen,
+            _ => return Err("Неизвестная фигура".into()),
+        };
+        let square = square
+            .parse::<Square>()
+            .map_err(|_| "Неизвестная клетка".to_string())?;
+        let next = self.restored_position(role, square)?;
+        self.checkpoint();
+        let piece = Piece {
+            role,
+            color: self.state.position.turn(),
+        };
+        let index = self
+            .state
+            .captured
+            .iter()
+            .position(|p| *p == piece)
+            .unwrap();
+        self.state.captured.remove(index);
+        self.state.position = next;
+        self.finish_card();
+        Ok(())
+    }
+    pub fn undo(&mut self) {
+        if let Some(state) = self.past.pop() {
+            self.future.push(std::mem::replace(&mut self.state, state));
+        }
+    }
+    pub fn redo(&mut self) {
+        if let Some(state) = self.future.pop() {
+            self.past.push(std::mem::replace(&mut self.state, state));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn force_card(game: &mut CardGame, rank: Rank) {
+        let cards = &mut game.state.deck.draw;
+        let index = cards.iter().position(|c| c.rank == rank).unwrap();
+        let last = cards.len() - 1;
+        cards.swap(index, last);
+    }
+    fn custom(fen: &str, rank: Rank) -> CardGame {
+        let mut game = CardGame::default();
+        game.state.position = fen
+            .parse::<Fen>()
+            .unwrap()
+            .into_position(CastlingMode::Standard)
+            .unwrap();
+        force_card(&mut game, rank);
+        game.draw_card().unwrap();
+        game
+    }
+    #[test]
+    fn card_required_and_four_moves_then_opponent() {
+        let mut game = CardGame::default();
+        assert!(game.play("e2e4", false).is_err());
+        assert!(game.view().legal_moves.is_empty());
+        force_card(&mut game, Rank::Four);
+        game.draw_card().unwrap();
+        assert!(game.draw_card().is_err());
+        for (index, uci) in ["e2e3", "e3e4", "g1f3", "b1c3"].iter().enumerate() {
+            assert_eq!(game.state.position.turn(), Color::White);
+            assert!(game.play(uci, false).unwrap().is_none());
+            assert_eq!(game.state.remaining, 3 - index as u8);
+        }
+        assert_eq!(game.state.position.turn(), Color::Black);
+        assert!(game.view().can_draw);
+        assert_eq!(game.state.deck.discard.len(), 1);
+        assert_eq!(game.state.deck.draw.len(), 27);
+        force_card(&mut game, Rank::A);
+        game.draw_card().unwrap();
+        game.play("e7e5", false).unwrap();
+        assert_eq!(game.state.position.turn(), Color::White);
+        assert_eq!(game.state.deck.discard.len(), 2);
+    }
+    #[test]
+    fn checking_move_requires_confirmation_without_mutation_and_burns_remainder() {
+        let mut game = custom("4k3/8/8/8/8/8/8/4K2R w - - 0 1", Rank::Four);
+        game.play("h1h2", false).unwrap();
+        let before = game.view().fen;
+        let history = game.past.len();
+        assert_eq!(game.play("h2h8", false).unwrap(), Some(2));
+        assert_eq!(game.view().fen, before);
+        assert_eq!(game.past.len(), history);
+        assert_eq!(game.state.remaining, 3);
+        assert!(game.state.active.is_some());
+        assert!(game.play("h2h8", true).unwrap().is_none());
+        assert!(game.view().in_check);
+        assert_eq!(game.state.position.turn(), Color::Black);
+        assert_eq!(game.state.remaining, 0);
+        assert!(game.state.active.is_none());
+        assert_eq!(game.state.deck.discard.len(), 1);
+        game.undo();
+        assert_eq!(game.view().fen, before);
+        assert_eq!(game.state.remaining, 3);
+        game.redo();
+        assert!(game.state.active.is_none());
+    }
+    #[test]
+    fn restoration_uses_lost_pieces_and_their_free_starting_squares() {
+        for rank in [Rank::J, Rank::Q, Rank::K] {
+            let mut game = custom("4k3/8/8/8/8/8/8/4K3 w - - 0 1", rank);
+            assert!(game.restore("n", "b1").is_err());
+            game.state.captured = vec![
+                Piece {
+                    color: Color::White,
+                    role: Role::Knight,
+                },
+                Piece {
+                    color: Color::White,
+                    role: Role::Queen,
+                },
+            ];
+            assert!(game.restore("n", "c3").is_err());
+            assert!(game.restore("k", "e1").is_err());
+            let options = game.restore_options();
+            assert!(options.iter().any(|o| o.role == "n" && o.square == "b1"));
+            assert!(options.iter().any(|o| o.role == "n" && o.square == "g1"));
+            if rank != Rank::K {
+                assert!(game.restore("q", "d1").is_err());
+            } else {
+                assert!(options.iter().any(|o| o.role == "q" && o.square == "d1"));
+            }
+            game.restore("n", "g1").unwrap();
+            assert_eq!(
+                game.state.position.board().piece_at(Square::G1),
+                Some(Piece {
+                    color: Color::White,
+                    role: Role::Knight
+                })
+            );
+            assert_eq!(game.state.captured.len(), 1);
+            assert!(game.state.active.is_none());
+            assert_eq!(game.state.position.turn(), Color::Black);
+            game.undo();
+            assert_eq!(game.state.captured.len(), 2);
+            assert_eq!(game.state.active.unwrap().rank, rank);
+            game.redo();
+            assert_eq!(game.state.captured.len(), 1);
+        }
+        let mut game = custom("4k3/8/8/8/8/8/8/1N2K3 w - - 0 1", Rank::K);
+        game.state.captured.push(Piece {
+            color: Color::White,
+            role: Role::Knight,
+        });
+        assert!(game.restore("n", "b1").is_err());
+        assert!(game.restore("n", "g1").is_ok());
+    }
+    #[test]
+    fn restoration_must_block_check_and_can_itself_give_check() {
+        let mut game = custom("6k1/8/8/8/8/8/8/r3K3 w - - 0 1", Rank::J);
+        game.state.captured.push(Piece {
+            color: Color::White,
+            role: Role::Knight,
+        });
+        assert!(game.view().in_check);
+        assert!(game.restore("n", "g1").is_err());
+        game.restore("n", "b1").unwrap();
+        assert_eq!(game.state.position.turn(), Color::Black);
+        assert!(!game.state.position.is_check());
+
+        let mut game = custom("k7/8/8/8/8/8/8/4K3 w - - 0 1", Rank::K);
+        game.state.captured.push(Piece {
+            color: Color::White,
+            role: Role::Rook,
+        });
+        game.restore("r", "a1").unwrap();
+        assert!(game.state.position.is_check());
+        assert!(!game.state.position.castles().has_color(Color::White));
+    }
+    #[test]
+    fn capture_en_passant_and_promotion_can_be_undone() {
+        for (fen, uci, captured_role) in [
+            ("4k3/8/8/8/8/8/r7/R3K3 w - - 0 1", "a1a2", Some(Role::Rook)),
+            (
+                "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1",
+                "e5d6",
+                Some(Role::Pawn),
+            ),
+            ("4k3/P7/8/8/8/8/8/4K3 w - - 0 1", "a7a8q", None),
+            ("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", "e1g1", None),
+        ] {
+            let mut game = custom(fen, Rank::A);
+            let before = game.view().fen;
+            game.play(uci, true).unwrap();
+            if let Some(role) = captured_role {
+                assert_eq!(
+                    game.state.captured,
+                    vec![Piece {
+                        color: Color::Black,
+                        role
+                    }]
+                );
+            }
+            let after = game.view().fen;
+            game.undo();
+            assert_eq!(game.view().fen, before);
+            assert!(game.state.captured.is_empty());
+            game.redo();
+            assert_eq!(game.view().fen, after);
+        }
+    }
+    #[test]
+    fn undo_redo_restore_deck_and_repeated_shuffle_cannot_reroll() {
+        let mut game = CardGame::default();
+        game.state.deck.discard = std::mem::take(&mut game.state.deck.draw);
+        game.draw_card().unwrap();
+        let card = game.state.active;
+        let order = game.state.deck.draw.clone();
+        assert_eq!(game.state.deck.shuffles, 1);
+        game.undo();
+        assert_eq!(game.state.deck.shuffles, 0);
+        assert_eq!(game.state.deck.discard.len(), 28);
+        game.redo();
+        assert_eq!(game.state.active, card);
+        assert_eq!(game.state.deck.draw, order);
+        game.undo();
+        game.draw_card().unwrap();
+        assert_eq!(game.state.active, card);
+        assert_eq!(game.state.deck.draw, order);
+        assert!(game.future.is_empty());
+    }
+    #[test]
+    fn a_face_card_can_save_an_otherwise_mated_king() {
+        for rank in [Rank::J, Rank::Three] {
+            let mut game = CardGame::default();
+            game.state.position = "rr4k1/8/8/8/8/8/8/K7 w - - 0 1"
+                .parse::<Fen>()
+                .unwrap()
+                .into_position(CastlingMode::Standard)
+                .unwrap();
+            assert!(game.state.position.is_checkmate());
+            game.state.captured.push(Piece {
+                color: Color::White,
+                role: Role::Pawn,
+            });
+            force_card(&mut game, rank);
+            game.draw_card().unwrap();
+            if rank == Rank::J {
+                assert!(game.view().outcome.is_none());
+                assert!(game.view().legal_moves.is_empty());
+                assert!(game.view().restore_options.iter().any(|o| o.square == "a2"));
+                game.restore("p", "a2").unwrap();
+            } else {
+                assert!(game.view().outcome.is_some());
+                assert!(!game.view().can_draw);
+                assert!(game.draw_card().is_err());
+            }
+        }
+    }
+    #[test]
+    fn black_restores_only_its_own_starting_squares() {
+        let mut game = custom("4k3/8/8/8/8/8/8/4K3 b - - 0 1", Rank::J);
+        game.state.captured.push(Piece {
+            color: Color::Black,
+            role: Role::Knight,
+        });
+        assert!(game.restore("n", "b1").is_err());
+        game.restore("n", "b8").unwrap();
+        assert_eq!(game.state.position.turn(), Color::White);
+        assert_eq!(
+            game.state.position.board().piece_at(Square::B8),
+            Some(Piece {
+                color: Color::Black,
+                role: Role::Knight
+            })
+        );
+    }
+    #[test]
+    fn queen_restoration_and_card_restrictions() {
+        let mut game = custom("4k3/8/8/8/8/8/8/4K3 w - - 0 1", Rank::K);
+        game.state.captured.push(Piece {
+            color: Color::White,
+            role: Role::Queen,
+        });
+        game.restore("q", "d1").unwrap();
+        assert_eq!(
+            game.state
+                .position
+                .board()
+                .piece_at(Square::D1)
+                .unwrap()
+                .role,
+            Role::Queen
+        );
+        let mut game = custom("4k3/8/8/8/8/8/8/4K3 w - - 0 1", Rank::A);
+        game.state.captured.push(Piece {
+            color: Color::White,
+            role: Role::Knight,
+        });
+        assert!(game.restore("n", "b1").is_err());
+    }
+}

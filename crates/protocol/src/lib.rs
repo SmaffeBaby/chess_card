@@ -2,7 +2,16 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
-    Move { uci: String },
+    Move {
+        uci: String,
+        #[serde(default)]
+        confirm_check: bool,
+    },
+    DrawCard,
+    Restore {
+        role: String,
+        square: String,
+    },
     Reset,
     Undo,
     Redo,
@@ -12,10 +21,12 @@ pub enum ClientMessage {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
     Position {
-        fen: String,
-        legal_moves: Vec<String>,
-        can_undo: bool,
-        can_redo: bool,
+        #[serde(flatten)]
+        game: chess_core::GameView,
+    },
+    CheckConfirmation {
+        uci: String,
+        forfeited_moves: u8,
     },
     Error {
         message: String,

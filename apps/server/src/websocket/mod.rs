@@ -46,9 +46,27 @@ async fn session(mut socket: WebSocket, state: AppState) {
         };
         let response = match message {
             Message::Text(text) => match serde_json::from_str::<ClientMessage>(&text) {
-                Ok(ClientMessage::Move { uci }) => {
+                Ok(ClientMessage::Move { uci, confirm_check }) => {
                     let mut board = state.games.games.get_mut(&id).unwrap();
-                    match board.play(&uci) {
+                    match board.play(&uci, confirm_check) {
+                        Ok(None) => position_message(&board),
+                        Ok(Some(forfeited_moves)) => ServerMessage::CheckConfirmation {
+                            uci,
+                            forfeited_moves,
+                        },
+                        Err(message) => ServerMessage::Error { message },
+                    }
+                }
+                Ok(ClientMessage::DrawCard) => {
+                    let mut board = state.games.games.get_mut(&id).unwrap();
+                    match board.draw_card() {
+                        Ok(()) => position_message(&board),
+                        Err(message) => ServerMessage::Error { message },
+                    }
+                }
+                Ok(ClientMessage::Restore { role, square }) => {
+                    let mut board = state.games.games.get_mut(&id).unwrap();
+                    match board.restore(&role, &square) {
                         Ok(()) => position_message(&board),
                         Err(message) => ServerMessage::Error { message },
                     }
@@ -82,13 +100,8 @@ async fn session(mut socket: WebSocket, state: AppState) {
     }
     state.games.games.remove(&id);
 }
-fn position_message(board: &chess_core::Board) -> ServerMessage {
-    ServerMessage::Position {
-        fen: board.fen(),
-        legal_moves: board.legal_moves(),
-        can_undo: board.can_undo(),
-        can_redo: board.can_redo(),
-    }
+fn position_message(board: &chess_core::CardGame) -> ServerMessage {
+    ServerMessage::Position { game: board.view() }
 }
 async fn send(socket: &mut WebSocket, message: ServerMessage) -> Result<(), axum::Error> {
     socket

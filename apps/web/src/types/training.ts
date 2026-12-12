@@ -1,6 +1,12 @@
+export type CardRank = '2' | '3' | '4' | 'J' | 'Q' | 'K' | 'A';
+export type CardSuit = 'hearts' | 'diamonds' | 'clubs' | 'spades';
+export type PlayingCard = { rank: CardRank; suit: CardSuit };
+export type RestoreOption = { role: string; square: string; piece: string };
+
 export type TrainingCommand =
-  | { type: 'move'; uci: string }
-  | { type: 'undo' | 'redo' | 'reset' | 'ping' };
+  | { type: 'move'; uci: string; confirm_check?: boolean }
+  | { type: 'restore'; role: string; square: string }
+  | { type: 'draw_card' | 'undo' | 'redo' | 'reset' | 'ping' };
 
 export type TrainingPosition = {
   type: 'position';
@@ -8,9 +14,21 @@ export type TrainingPosition = {
   legal_moves: string[];
   can_undo: boolean;
   can_redo: boolean;
+  active_card: PlayingCard | null;
+  moves_remaining: number;
+  deck_remaining: number;
+  discard_count: number;
+  last_discard: PlayingCard | null;
+  shuffle_count: number;
+  can_draw: boolean;
+  in_check: boolean;
+  restore_options: RestoreOption[];
+  outcome: string | null;
 };
 
+export type CheckConfirmation = { type: 'check_confirmation'; uci: string; forfeited_moves: number };
 export type TrainingMessage =
   | TrainingPosition
+  | CheckConfirmation
   | { type: 'error'; message: string }
   | { type: 'pong' };

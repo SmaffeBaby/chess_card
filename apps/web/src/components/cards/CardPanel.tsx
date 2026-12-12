@@ -1,0 +1,56 @@
+import { Button } from '@/components/ui/button';
+import { PlayingCard } from '@/components/cards/PlayingCard';
+import { PIECE_NAMES, PIECE_SYMBOLS } from '@/constants/cards';
+import type { TrainingPosition } from '@/types/training';
+
+interface CardPanelProps {
+  position: TrainingPosition;
+  disabled: boolean;
+  onDraw: () => void;
+  onRestore: (role: string, square: string) => void;
+}
+
+export function CardPanel({ position: p, disabled, onDraw, onRestore }: CardPanelProps) {
+  const faceCard = p.active_card && ['J', 'Q', 'K'].includes(p.active_card.rank);
+  return <aside aria-label="Игральные карты" className="space-y-5 rounded-2xl border border-border bg-white/40 p-5">
+    <div>
+      <h2 className="text-lg font-semibold">Карта хода</h2>
+      <p className="mt-1 text-sm opacity-70">{p.outcome ? 'Партия завершена' : p.in_check ? 'Шах — защитите короля' : p.can_draw ? 'Начните ход с колоды' : `Осталось ходов: ${p.moves_remaining}`}</p>
+    </div>
+    <div className="flex items-center justify-center gap-6">
+      {p.active_card ? <PlayingCard card={p.active_card} /> : <button
+        type="button" aria-label="Вытянуть карту из колоды" disabled={disabled || !p.can_draw}
+        onClick={onDraw}
+        className="flex h-40 w-28 shrink-0 items-center justify-center rounded-xl border-4 border-white bg-[#243c30] text-5xl text-[#e9e9d8] shadow-sm outline outline-1 outline-border transition-transform enabled:hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
+      ><span aria-hidden="true">♠</span></button>}
+      <div className="space-y-3 text-center">
+        <p className="text-xs opacity-70">Бита · {p.discard_count}</p>
+        {p.last_discard ? <PlayingCard card={p.last_discard} small /> : <div className="flex h-20 w-14 items-center justify-center rounded-xl border border-dashed border-border text-sm opacity-50">—</div>}
+      </div>
+    </div>
+    <p className="text-center text-xs opacity-60">В колоде: {p.deck_remaining} · Всего: 28{p.shuffle_count > 0 ? ` · Перемешиваний: ${p.shuffle_count}` : ''}</p>
+    {p.can_draw && <Button className="w-full" disabled={disabled} onClick={onDraw}>Вытянуть карту</Button>}
+    {p.active_card && <div className="rounded-xl bg-muted p-3 text-sm">
+      {faceCard ? 'Сделайте один ход или восстановите потерянную фигуру.' : `Сделайте ход фигурами. Осталось действий: ${p.moves_remaining}.`}
+      {p.active_card.rank === 'J' || p.active_card.rank === 'Q' ? <p className="mt-1 opacity-70">Ферзя можно восстановить только картой K.</p> : null}
+    </div>}
+    {faceCard && <div>
+      <h3 className="mb-2 text-sm font-semibold">Восстановить фигуру</h3>
+      {p.restore_options.length ? <div className="grid grid-cols-2 gap-2">
+        {p.restore_options.map(option => <Button key={`${option.role}-${option.square}`} variant="outline" size="sm" disabled={disabled} onClick={() => onRestore(option.role, option.square)}>
+          <span aria-hidden="true" className="text-xl">{PIECE_SYMBOLS[option.piece]}</span>{PIECE_NAMES[option.role]} · {option.square}
+        </Button>)}
+      </div> : <p className="text-sm opacity-65">Нет потерянных фигур, которые можно безопасно вернуть на свободную исходную клетку.</p>}
+    </div>}
+    <details className="border-t border-border pt-3 text-sm">
+      <summary className="cursor-pointer font-medium">Правила карт</summary>
+      <ul className="mt-3 list-disc space-y-2 pl-4 opacity-75">
+        <li>2, 3, 4 — столько ходов любыми своими фигурами. A — один ход.</li>
+        <li>J и Q — один ход или восстановление потерянной фигуры, кроме ферзя. K разрешает вернуть и ферзя.</li>
+        <li>Восстановление завершает карту. При шахе оно разрешено, только если защищает короля.</li>
+        <li>Шах сопернику завершает серию. Перед сгоранием оставшихся ходов появится подтверждение.</li>
+        <li>Разыгранные карты уходят в биту. Когда колода опустеет, бита перемешается.</li>
+      </ul>
+    </details>
+  </aside>;
+}
