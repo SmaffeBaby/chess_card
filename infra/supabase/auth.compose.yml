@@ -10,6 +10,8 @@ services:
       GOTRUE_RATE_LIMIT_VERIFY: 20
       GOTRUE_MAILER_SUBJECTS_CONFIRMATION: 'Код регистрации Chess-Card'
       GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://templates-server/confirmation.html
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: 'Код сброса пароля Chess-Card'
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: http://templates-server/recovery.html
     depends_on:
       templates-server:
         condition: service_started

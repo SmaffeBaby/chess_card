@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase';
+import { createRecoveryClient, supabase } from '@/lib/supabase';
 
 function client() {
   if (!supabase) throw new Error('Регистрация временно недоступна. Попробуйте позже.');
@@ -28,6 +28,8 @@ export function authErrorMessage(error: unknown): string {
     case 'over_email_send_rate_limit': case 'over_request_rate_limit': return 'Слишком много попыток. Подождите немного и попробуйте снова.';
     case 'invalid_credentials': return 'Неверный e-mail или пароль.';
     case 'email_not_confirmed': return 'Почта ещё не подтверждена. Завершите регистрацию кодом из письма.';
+    case 'same_password': return 'Выберите пароль, отличный от предыдущего.';
+    case 'session_not_found': case 'session_expired': return 'Время восстановления истекло. Запросите новый код.';
     case 'weak_password': return 'Используйте пароль длиной не менее 8 символов.';
     case 'email_address_invalid': case 'validation_failed': return 'Проверьте e-mail и введённые данные.';
     case 'user_already_exists': case 'email_exists': return 'Аккаунт с таким e-mail уже существует. Попробуйте войти.';
@@ -35,4 +37,17 @@ export function authErrorMessage(error: unknown): string {
   }
   if (error instanceof Error && !('code' in error) && !error.message.includes('fetch')) return error.message;
   return 'Не удалось выполнить запрос. Проверьте соединение и попробуйте снова.';
+}
+
+export async function sendRecoveryCode(email: string) {
+  const { error } = await client().auth.resetPasswordForEmail(email.trim().toLowerCase());
+  if (error) throw error;
+}
+
+export async function verifyRecoveryCode(email: string, token: string) {
+  const recovery = createRecoveryClient().auth;
+  const { data, error } = await recovery.verifyOtp({ email: email.trim().toLowerCase(), token, type: 'recovery' });
+  if (error) throw error;
+  if (!data.session) throw new Error('Запросите новый код восстановления.');
+  return recovery;
 }

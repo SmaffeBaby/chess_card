@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Eye, EyeOff, X } from 'lucide-react';
+import { PasswordRecoveryDialog } from '@/components/auth/PasswordRecoveryDialog';
 import { Button } from '@/components/ui/button';
 import { authErrorMessage, confirmRegistration, register, resendRegistrationCode, signIn } from '@/api/auth';
 
@@ -10,6 +11,7 @@ const field = 'w-full rounded-lg border border-border bg-background px-3 py-2.5 
 export function AuthDialog({ initialMode, onClose }: { initialMode: AuthMode; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const codeInput = useRef<HTMLInputElement>(null);
+  const [recovering, setRecovering] = useState(false);
   const [mode, setMode] = useState(initialMode);
   const [step, setStep] = useState<'details' | 'code'>('details');
   const [nickname, setNickname] = useState('');
@@ -24,7 +26,7 @@ export function AuthDialog({ initialMode, onClose }: { initialMode: AuthMode; on
   const [now, setNow] = useState(Date.now());
   const wait = Math.max(0, Math.ceil((retryAt - now) / 1000));
 
-  useEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close(); }, []);
+  useEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close(); }, [recovering]);
   useEffect(() => { if (step === 'code') codeInput.current?.focus(); }, [step]);
   useEffect(() => {
     if (!retryAt) return;
@@ -60,6 +62,11 @@ export function AuthDialog({ initialMode, onClose }: { initialMode: AuthMode; on
     setPassword(''); setCode(''); setError(null); setNotice(null);
   }
 
+  if (recovering) {
+    return <PasswordRecoveryDialog initialEmail={email} onClose={onClose}
+      onBack={email => { setEmail(email); setRecovering(false); }} />;
+  }
+
   return <dialog ref={dialog} onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="auth-title" className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-2xl border border-border bg-background p-6 text-foreground shadow-xl backdrop:bg-black/40">
     <div className="mb-5 flex items-start justify-between gap-3">
       <div>
@@ -76,6 +83,10 @@ export function AuthDialog({ initialMode, onClose }: { initialMode: AuthMode; on
           <label className="block space-y-1.5 text-sm"><span>Пароль</span><span className="relative block"><input className={`${field} pr-12`} value={password} onChange={event => setPassword(event.target.value)} type={showPassword ? 'text' : 'password'} required minLength={mode === 'register' ? 8 : undefined} maxLength={72} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} /><button type="button" aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'} onClick={() => setShowPassword(value => !value)} className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-lg opacity-65 focus-visible:outline-2">{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></span>{mode === 'register' && <span className="block text-xs opacity-55">Не менее 8 символов.</span>}</label>
         </> : <label className="block space-y-1.5 text-sm"><span>Код подтверждения</span><input ref={codeInput} className={`${field} text-center text-2xl tracking-[0.3em]`} value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required placeholder="000000" /></label>}
       </fieldset>
+      {mode === 'login' && <div className="text-right text-sm">
+        <button type="button" className="text-primary underline" disabled={busy}
+          onClick={() => { setPassword(''); setShowPassword(false); setError(null); setRecovering(true); }}>Забыли пароль?</button>
+      </div>}
       {error && <p role="alert" className="text-sm text-[#a32626]">{error}</p>}
       {notice && <p role="status" className="text-sm text-primary">{notice}</p>}
       <Button type="submit" className="w-full" disabled={busy || (step === 'code' && code.length !== 6)}>{busy ? 'Подождите…' : step === 'code' ? 'Подтвердить и зарегистрироваться' : mode === 'register' ? 'Получить код' : 'Войти'}</Button>
