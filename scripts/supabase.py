@@ -120,9 +120,12 @@ def init():
 
 def migrate():
     # SQL is applied atomically with a history table, so repeated runs are safe.
+    migrations = Path(os.environ.get('CHESS_MIGRATIONS_DIR', ROOT / 'supabase/migrations'))
+    if not migrations.is_dir():
+        sys.exit(f'Каталог миграций не найден: {migrations}')
     compose('exec', '-T', 'db', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c',
             'CREATE SCHEMA IF NOT EXISTS chess_migrations; CREATE TABLE IF NOT EXISTS chess_migrations.applied(version text PRIMARY KEY);')
-    for path in sorted((ROOT / 'supabase/migrations').glob('*.sql')):
+    for path in sorted(migrations.glob('*.sql')):
         version = path.stem
         result = subprocess.check_output(['docker', 'compose', '--project-name', 'chess-supabase', 'exec', '-T', 'db', 'psql', '-U', 'postgres', '-d', 'postgres', '-At', '-c', f"SELECT count(*) FROM chess_migrations.applied WHERE version='{version}'"], cwd=RUNTIME, text=True)
         if result.strip() == '1':

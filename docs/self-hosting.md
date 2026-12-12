@@ -34,6 +34,14 @@ docker run --env-file .env.production -p 127.0.0.1:3000:3000 chess-platform
 
 Поставьте production reverse proxy с публичным сертификатом перед `3000`, сохраняя исходный Host для WebSocket Origin-проверки. Dev Caddyfile направляет frontend на Vite и для production не подходит. Health endpoint — `/api/health`, проверка БД — `/api/ready`. Stockfish установлен в `/usr/games/stockfish`, запускающий его worker пока не написан.
 
+### Автоматическое обновление Deckmate
+
+Workflow `Deploy Deckmate` запускается по push в `main`. GitHub-окружение `production` хранит секрет `DECKMATE_DEPLOY_KEY` и переменную `DECKMATE_KNOWN_HOSTS`. Ключ привязан к пользователю `deckmate-deploy` на VPS и запускает только установленный `/usr/local/sbin/deckmate-deploy`.
+
+Скрипт собирает React и Rust в один образ, применяет новые миграции, обновляет шаблоны писем и пересоздаёт сервис `app`. Caddy, Supabase и их volumes обслуживаются отдельно. При ошибке проверки готовности скрипт восстанавливает предыдущий образ приложения. Уже применённые миграции остаются в БД, поэтому миграции для автоматического деплоя должны быть совместимы с предыдущей версией приложения.
+
+Рабочий каталог на сервере — `/opt/deckmate`. При изменении `scripts/deploy-production.sh` или логики мигратора в `scripts/supabase.py` установите соответствующую версию в `/usr/local/sbin/deckmate-deploy` или `/opt/deckmate/scripts/supabase.py` через административный доступ к VPS.
+
 Перед выбором лицензии проекта учтите лицензии зависимостей: [Shakmaty](https://github.com/niklasf/shakmaty) и [Stockfish](https://github.com/official-stockfish/Stockfish) распространяются под GPL; условия нужно учитывать при распространении backend/контейнера.
 
 ## Регистрация и почта
