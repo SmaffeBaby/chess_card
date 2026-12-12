@@ -48,7 +48,7 @@ Workflow `Deploy Deckmate` запускается по push в `main`. GitHub-о
 
 Форма в шапке вызывает Supabase Auth `signUp`, затем `verifyOtp` с шестизначным кодом. Никнейм необязателен; без него профиль называется «Игрок». Пароль — от 8 символов. Подтверждение обязательно: аккаунт получает сессию после ввода кода. Код действует 600 секунд, повторная отправка разрешена через 60 секунд. Auth также ограничивает частоту запросов отправки и проверки.
 
-Серверные `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` и `REGISTRATION_NOTIFY_EMAIL` задаются только в корневом `.env`, без префикса `VITE_`. Для Mail.ru используется implicit TLS на 465 с проверкой сертификата. После изменения:
+Серверные `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` и `REGISTRATION_NOTIFY_EMAIL` задаются в корневом `.env` каждого окружения. Для X-Mail используйте `smtp.x-mail.ru`, порт `465`, implicit TLS и полный адрес ящика `info@deckmate.ru` в качестве логина. В `SMTP_PASS` укажите пароль этого ящика. После изменения в локальном окружении:
 
 ```sh
 python3 scripts/supabase.py configure-mail
@@ -56,6 +56,8 @@ python3 scripts/supabase.py migrate
 docker compose --project-name chess-supabase --project-directory infra/supabase/runtime up -d --no-deps templates-server auth
 docker compose up -d --no-deps --force-recreate server
 ```
+
+На VPS обновите `/opt/deckmate/.env`, выполните `python3 scripts/supabase.py configure-mail` и перезапустите `auth` той же командой, что и локально. Перечитайте конфигурацию приложения командой `docker compose -f compose.production.yml up -d --no-deps --force-recreate app`.
 
 Дополнение `infra/supabase/auth.compose.yml` подключается через `COMPOSE_FILE` в runtime `.env`. Оно настраивает код и приватный HTTP-сервис шаблонов; письмо находится в `supabase/templates/confirmation.html`. Конфигурация `supabase/config.toml` относится к отдельному CLI workflow.
 
