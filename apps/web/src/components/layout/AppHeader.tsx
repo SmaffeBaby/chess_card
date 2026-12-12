@@ -15,8 +15,8 @@ export function AppHeader() {
     return () => window.removeEventListener('open-auth', open);
   }, []);
   const displayName = typeof auth.user?.user_metadata.display_name === 'string' ? auth.user.user_metadata.display_name.trim() : '';
-  return <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-6">
-    <NavLink href="/" className="flex items-center gap-3 text-xl font-semibold"><img src="/favicon.svg" alt="" width={34} height={34} className="shrink-0" /> Chess-Card</NavLink>
+  return <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border pb-3 sm:pb-6">
+    <NavLink href="/" className="flex items-center gap-2 text-base sm:gap-3 sm:text-xl font-semibold"><img src="/favicon.svg" alt="" width={34} height={34} className="size-7 shrink-0 sm:size-[34px]" /> Chess-Card</NavLink>
     <div className="flex flex-wrap items-center gap-2">
       {auth.user ? <AccountMenu key={auth.user.id} id={auth.user.id} name={displayName || 'Игрок'} signOut={() => void auth.signOut()} /> : <>
         <Button variant="outline" size="sm" disabled={!auth.ready || !auth.configured} onClick={() => setMode('login')}>Войти</Button>

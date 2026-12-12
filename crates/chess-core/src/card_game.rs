@@ -537,6 +537,27 @@ impl CardGame {
             self.past.push(std::mem::replace(&mut self.state, state));
         }
     }
+    pub fn takeback_target(&self) -> Option<usize> {
+        let is_move = |state: &State| {
+            state
+                .event
+                .as_ref()
+                .is_some_and(|action| matches!(action.kind.as_str(), "move" | "restore"))
+        };
+        if is_move(&self.state) {
+            self.past.len().checked_sub(1)
+        } else {
+            self.past.iter().rposition(is_move)?.checked_sub(1)
+        }
+    }
+
+    pub fn takeback_last_move(&mut self) -> Result<(), String> {
+        let target = self.takeback_target().ok_or("Пока нет хода для возврата")?;
+        self.seek(target)?;
+        self.future.clear();
+        Ok(())
+    }
+
     pub fn seek(&mut self, index: usize) -> Result<(), String> {
         if index > self.past.len() + self.future.len() {
             return Err("Такого шага в истории нет".into());

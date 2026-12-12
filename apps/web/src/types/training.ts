@@ -19,6 +19,8 @@ export type HistoryEntry = {
 
 export type TrainingCommand =
   | { type: 'move'; uci: string; confirm_check?: boolean }
+  | { type: 'request_takeback' | 'cancel_takeback' }
+  | { type: 'respond_takeback'; accept: boolean }
   | { type: 'seek'; index: number }
   | { type: 'restore'; role: string; square: string }
   | { type: 'draw_card' | 'undo' | 'redo' | 'reset' | 'ping' };

@@ -56,7 +56,7 @@ export function UserDirectory({ userId }: { userId: string }) {
     <label className="relative block">
       <Search size={17} className="pointer-events-none absolute left-3 top-3 opacity-55" />
       <input type="search" aria-label="Поиск по никнейму" value={search} onChange={event => setSearch(event.target.value)}
-        placeholder="Поиск по никнейму" maxLength={40} className="w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3 text-sm" />
+        placeholder="Поиск по никнейму" maxLength={40} className="min-h-11 w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3 text-base" />
     </label>
     {error && <p role="alert" className="mt-3 text-sm text-red-800">{error}</p>}
     {statusError && <p role="alert" className="mt-3 text-sm text-red-800">Не удалось обновить статусы запросов.</p>}
@@ -69,7 +69,7 @@ export function UserDirectory({ userId }: { userId: string }) {
           : relationship ? 'Запрос отправлен' : null;
         return <li key={profile.id} className="flex items-center justify-between gap-3 py-3">
           <span className="flex min-w-0 items-center gap-3"><Avatar profile={profile} /><span className="break-words font-medium">{profile.display_name}</span></span>
-          {status ? <span className="shrink-0 text-xs opacity-65">{status}</span>
+          {status ? <span className="max-w-[9rem] text-right text-xs opacity-65">{status}</span>
             : <Button size="sm" variant="outline" disabled={busy !== null || statusError || statusesLoading} onClick={() => void add(profile.id)}><UserPlus size={15} /> В друзья</Button>}
         </li>;
       })}

@@ -9,17 +9,20 @@ interface BoardControlsProps {
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
+  takeback?: { enabled: boolean; request: () => void };
   onReset: () => void;
 }
 
-export function BoardControls({ connected, allowReset = true, pending, canUndo, canRedo, onUndo, onRedo, onReset }: BoardControlsProps) {
-  return <div className="mb-4">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex gap-2" role="group" aria-label="История ходов">
-        <Button className="gap-1 px-2" variant="outline" size="sm" disabled={!connected || pending || !canUndo} onClick={onUndo}><ChevronLeft size={16} /> Назад</Button>
-        <Button className="gap-1 px-2" variant="outline" size="sm" disabled={!connected || pending || !canRedo} onClick={onRedo}>Вперёд <ChevronRight size={16} /></Button>
+export function BoardControls({ connected, allowReset = true, pending, canUndo, canRedo, onUndo, onRedo, onReset, takeback }: BoardControlsProps) {
+  return <div className="mb-3 sm:mb-4">
+    <div className={takeback ? "flex items-center justify-between gap-2" : "flex flex-wrap items-center justify-between gap-2"}>
+      <div className="flex shrink-0 gap-2" role="group" aria-label={takeback ? "Просмотр истории ходов" : "История ходов"}>
+        <Button className="h-11 gap-1 px-2 sm:h-8" variant="outline" size="sm" disabled={!connected || pending || !canUndo} onClick={onUndo}><ChevronLeft size={16} /> Назад</Button>
+        <Button className="h-11 gap-1 px-2 sm:h-8" variant="outline" size="sm" disabled={!connected || pending || !canRedo} onClick={onRedo}>Вперёд <ChevronRight size={16} /></Button>
       </div>
-      {allowReset && <Button className="gap-1 px-2" variant="outline" size="sm" disabled={!connected || pending} onClick={onReset}><RotateCcw size={14} /> Сбросить</Button>}
+      {takeback && <Button className="h-auto min-h-11 min-w-0 px-2 py-1 text-center text-xs leading-tight sm:min-h-8" variant="outline" size="sm"
+        disabled={!connected || pending || !takeback.enabled} onClick={takeback.request}>Запросить возврат хода</Button>}
+      {allowReset && <Button className="h-11 gap-1 px-2 sm:h-8" variant="outline" size="sm" disabled={!connected || pending} onClick={onReset}><RotateCcw size={14} /> Сбросить</Button>}
     </div>
   </div>;
 }

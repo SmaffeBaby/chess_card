@@ -20,7 +20,7 @@ interface TrainingChessboardProps {
 
 export function TrainingChessboard({ fen, orientation = 'white', connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, highlightedSquares, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
   const squareStyles = getSquareStyles(selectedSquare, legalMoves, dangerMoves, checkedKing, captureMoves, highlightedSquares);
-  return <div className="overflow-hidden rounded-xl border-8 border-[#243c30] shadow-xl">
+  return <div className="overflow-hidden rounded-lg border-4 border-[#243c30] sm:rounded-xl sm:border-8 shadow-xl">
     <Chessboard options={{
       position: fen,
       boardOrientation: orientation,

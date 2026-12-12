@@ -34,13 +34,13 @@ export function AccountMenu({ id, name, signOut }: { id: string; name: string; s
   }
 
   return <>
-    <Button size="sm" variant="outline" aria-label={`Уведомления, запросов: ${requests.length}`}
+    <Button size="sm" variant="outline" className="h-11 sm:h-8" aria-label={`Уведомления, запросов: ${requests.length}`}
       onClick={() => { setError(''); setDialog('notifications'); refreshFriendships(); }}>
       <Bell size={16} />{requests.length > 0 && <span className="rounded-full bg-primary px-1.5 text-xs text-primary-foreground">{requests.length}</span>}
     </Button>
-    <button type="button" className="flex items-center gap-2 rounded-full pr-2 text-sm focus-visible:outline-2"
+    <button type="button" className="flex min-h-11 items-center gap-2 rounded-full pr-1 text-sm sm:min-h-9 sm:pr-2 focus-visible:outline-2"
       aria-label="Открыть профиль" onClick={() => setDialog('profile')}>
-      <Avatar profile={profile} /><span className="max-w-32 truncate">{profile.display_name}</span>
+      <Avatar profile={profile} /><span className="max-w-20 truncate sm:max-w-32">{profile.display_name}</span>
     </button>
     <Button variant="outline" size="sm" onClick={signOut}>Выйти</Button>
     {dialog === 'profile' && <ProfileDialog profile={profile} onClose={() => setDialog(null)}

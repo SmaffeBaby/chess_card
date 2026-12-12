@@ -94,6 +94,13 @@ async fn session(mut socket: WebSocket, state: AppState) {
                     board.redo();
                     position_message(&board)
                 }
+                Ok(
+                    ClientMessage::RequestTakeback
+                    | ClientMessage::RespondTakeback { .. }
+                    | ClientMessage::CancelTakeback,
+                ) => ServerMessage::Error {
+                    message: "Запрос возврата доступен в игре с другом".into(),
+                },
                 Err(_) => ServerMessage::Error {
                     message: "Неизвестный формат сообщения".into(),
                 },

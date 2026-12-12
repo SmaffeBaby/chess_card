@@ -10,4 +10,4 @@ export type RoomInfo = {
   updated_at: string;
   revision: number;
 };
-export type RoomState = RoomInfo & { can_act: boolean; reviewing: boolean };
+export type RoomState = RoomInfo & { can_act: boolean; reviewing: boolean; can_request_takeback: boolean; takeback_requested_by: PlayerColor | null };

@@ -280,7 +280,7 @@ async fn snapshot(
     state: &AppState,
     id: &str,
     user: &str,
-    preview: Option<usize>,
+    preview: &mut Option<usize>,
 ) -> Result<(), ()> {
     let db = state.db.as_ref().ok_or(())?;
     let room = database::get_friend_room(db, id)
@@ -291,7 +291,12 @@ async fn snapshot(
         return Err(());
     }
     let mut game: CardGame = serde_json::from_str(&room.state).map_err(|_| ())?;
-    if let Some(index) = preview {
+    let latest = game.view().history_length;
+    let can_request = game.takeback_target().is_some() && !room.finished;
+    if preview.is_some_and(|index| index >= latest) {
+        *preview = None;
+    }
+    if let Some(index) = *preview {
         game.seek(index).map_err(|_| ())?;
     }
     let view = game.view();
@@ -303,12 +308,20 @@ async fn snapshot(
     };
     let can_act = preview.is_none()
         && !descriptor.waiting
+        && room.takeback_requested_by.is_none()
         && !descriptor.finished
         && descriptor.your_color == Some(turn);
     let mut value = serde_json::to_value(view).map_err(|_| ())?;
     value["type"] = "position".into();
-    value["room"] = serde_json::to_value(descriptor).map_err(|_| ())?;
+    value["room"] = serde_json::to_value(&descriptor).map_err(|_| ())?;
     value["room"]["can_act"] = can_act.into();
+    value["room"]["can_request_takeback"] = (preview.is_none()
+        && can_request
+        && !descriptor.waiting
+        && room.takeback_requested_by.is_none())
+    .into();
+    value["room"]["takeback_requested_by"] =
+        serde_json::to_value(&room.takeback_requested_by).map_err(|_| ())?;
     value["room"]["reviewing"] = preview.is_some().into();
     send_json(socket, &value).await.map_err(|_| ())
 }
@@ -328,7 +341,7 @@ async fn session(mut socket: WebSocket, state: AppState, id: String) {
     };
     let mut updates = state.rooms.subscribe(&id);
     let mut preview = None;
-    if snapshot(&mut socket, &state, &id, &claims.sub, preview)
+    if snapshot(&mut socket, &state, &id, &claims.sub, &mut preview)
         .await
         .is_err()
     {
@@ -347,7 +360,7 @@ async fn session(mut socket: WebSocket, state: AppState, id: String) {
             tokio::select! {
                 _ = expiry.tick() => {},
                 update = updates.recv() => {
-                    if matches!(update, Err(broadcast::error::RecvError::Closed)) || snapshot(&mut socket, &state, &id, &claims.sub, preview).await.is_err() { break; }
+                    if matches!(update, Err(broadcast::error::RecvError::Closed)) || snapshot(&mut socket, &state, &id, &claims.sub, &mut preview).await.is_err() { break; }
                 },
                 message = socket.recv() => {
                     let Some(Ok(message)) = message else { break; };
@@ -401,7 +414,7 @@ async fn handle(
                 .map_err(|_| ());
         }
         *preview = if index == latest { None } else { Some(index) };
-        return snapshot(socket, state, id, user, *preview).await;
+        return snapshot(socket, state, id, user, preview).await;
     }
     if matches!(command, ClientMessage::Ping) {
         return send_json(socket, &ServerMessage::Pong)
@@ -412,6 +425,60 @@ async fn handle(
         return send_error(socket, "Сброс доступен только в тренировке")
             .await
             .map_err(|_| ());
+    }
+    if matches!(
+        command,
+        ClientMessage::RequestTakeback
+            | ClientMessage::RespondTakeback { .. }
+            | ClientMessage::CancelTakeback
+    ) {
+        let requester = room.takeback_requested_by.as_deref();
+        let change = match command {
+            _ if revision != room.revision => Err("Позиция уже изменилась. Повторите действие."),
+            ClientMessage::RequestTakeback
+                if requester.is_none()
+                    && preview.is_none()
+                    && !room.finished
+                    && room.white_id.is_some()
+                    && room.black_id.is_some()
+                    && game.takeback_target().is_some() =>
+            {
+                database::set_takeback_request(&mut tx, id, Some(color))
+                    .await
+                    .map_err(|_| ())?;
+                Ok(())
+            }
+            ClientMessage::CancelTakeback if requester == Some(color) => {
+                database::set_takeback_request(&mut tx, id, None)
+                    .await
+                    .map_err(|_| ())?;
+                Ok(())
+            }
+            ClientMessage::RespondTakeback { accept }
+                if requester.is_some_and(|other| other != color) =>
+            {
+                if accept {
+                    game.takeback_last_move().map_err(|_| ())?;
+                    let saved = serde_json::to_string(&game).map_err(|_| ())?;
+                    database::save_friend_room(&mut tx, id, &saved, false)
+                        .await
+                        .map_err(|_| ())?;
+                } else {
+                    database::set_takeback_request(&mut tx, id, None)
+                        .await
+                        .map_err(|_| ())?;
+                }
+                Ok(())
+            }
+            _ => Err("Запрос возврата сейчас недоступен"),
+        };
+        if let Err(message) = change {
+            tx.rollback().await.map_err(|_| ())?;
+            return send_error(socket, message).await.map_err(|_| ());
+        }
+        tx.commit().await.map_err(|_| ())?;
+        state.rooms.notify(id);
+        return Ok(());
     }
     let view = game.view();
     let turn = if view.fen.split_whitespace().nth(1) == Some("w") {
@@ -425,6 +492,8 @@ async fn handle(
         Some("Дождитесь, пока друг присоединится к игре")
     } else if room.finished {
         Some("Партия завершена")
+    } else if room.takeback_requested_by.is_some() {
+        Some("Сначала решите вопрос о возврате хода")
     } else if color != turn {
         Some("Сейчас ход соперника")
     } else if revision != room.revision {
@@ -435,7 +504,7 @@ async fn handle(
     if let Some(reason) = reason {
         tx.rollback().await.map_err(|_| ())?;
         send_error(socket, reason).await.map_err(|_| ())?;
-        return snapshot(socket, state, id, user, *preview).await;
+        return snapshot(socket, state, id, user, preview).await;
     }
     let result = match command {
         ClientMessage::DrawCard => game.draw_card(),

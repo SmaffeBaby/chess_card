@@ -58,12 +58,13 @@ pub struct FriendRoom {
     pub state: String,
     pub revision: i64,
     pub finished: bool,
+    pub takeback_requested_by: Option<String>,
     pub updated_at: String,
 }
 const ROOM_COLUMNS: &str = "id::text, creator_id::text, white_id::text, black_id::text, \
  (select display_name from public.profiles where profiles.id=friend_games.white_id) as white_name, \
  (select display_name from public.profiles where profiles.id=friend_games.black_id) as black_name, \
- state::text, revision, finished, to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as updated_at";
+ state::text, revision, finished, takeback_requested_by, to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as updated_at";
 
 pub async fn create_friend_room(
     pool: &Pool,
@@ -115,7 +116,17 @@ pub async fn save_friend_room(
     state: &str,
     finished: bool,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE chess_private.friend_games SET state=$2::jsonb,finished=$3,revision=revision+1,updated_at=now() WHERE id=$1::uuid")
+    sqlx::query("UPDATE chess_private.friend_games SET state=$2::jsonb,finished=$3,takeback_requested_by=NULL,revision=revision+1,updated_at=now() WHERE id=$1::uuid")
         .bind(id).bind(state).bind(finished).execute(&mut **tx).await?;
+    Ok(())
+}
+
+pub async fn set_takeback_request(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+    requester: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE chess_private.friend_games SET takeback_requested_by=$2,revision=revision+1 WHERE id=$1::uuid")
+        .bind(id).bind(requester).execute(&mut **tx).await?;
     Ok(())
 }

@@ -18,6 +18,11 @@ pub enum ClientMessage {
     Seek {
         index: usize,
     },
+    RequestTakeback,
+    RespondTakeback {
+        accept: bool,
+    },
+    CancelTakeback,
     Ping,
 }
 #[derive(Serialize)]

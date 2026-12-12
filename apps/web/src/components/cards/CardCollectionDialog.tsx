@@ -32,7 +32,7 @@ export function CardCollectionDialog({ mode, remainingCards, activeCard, discard
     : ALL_CARDS.map(card => ({ card, player: null, available: available.has(`${card.rank}-${card.suit}`) }));
   const entries = sortCardEntries(filtered, sortBy, descending);
 
-  return <dialog ref={dialog} onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="card-collection-title" className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-2xl border border-border bg-background p-5 text-foreground shadow-xl backdrop:bg-black/40 md:p-7">
+  return <dialog ref={dialog} onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="card-collection-title" className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-2xl border border-border bg-background p-3 text-foreground sm:p-5 shadow-xl backdrop:bg-black/40 md:p-7">
     <div className="flex items-start justify-between gap-4">
       <div>
         <h2 id="card-collection-title" className="text-xl font-semibold">{discard ? 'Бита' : 'Карты в игре'}</h2>
@@ -48,7 +48,7 @@ export function CardCollectionDialog({ mode, remainingCards, activeCard, discard
     <div className="mt-5 flex flex-wrap items-end gap-3">
       <label className="flex flex-col gap-1 text-sm">
         <span className="opacity-70">Сортировка</span>
-        <select aria-label="Сортировка карт" value={sortBy} onChange={event => setSortBy(event.target.value as CardSort)} className="h-8 rounded-lg border border-border bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-primary">
+        <select aria-label="Сортировка карт" value={sortBy} onChange={event => setSortBy(event.target.value as CardSort)} className="h-11 sm:h-8 rounded-lg border border-border bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-primary">
           <option value="suit">По масти</option>
           <option value="rank">По достоинству</option>
           {discard && <option value="discard">По порядку сброса</option>}
@@ -62,10 +62,10 @@ export function CardCollectionDialog({ mode, remainingCards, activeCard, discard
       <PlayingCard card={activeCard} small /><p className="text-sm">Сейчас разыгрывается</p>
     </div>}
     {!discard && <p className="mt-4 text-xs opacity-60">Бледные карты уже вышли из колоды.</p>}
-    <div aria-live="polite" className="mt-5 overflow-x-auto pb-2">
-      {entries.length ? <ul aria-label={discard ? 'Сброшенные карты' : 'Карты оставшейся колоды'} className={discard ? 'grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-5 md:grid-cols-7' : 'grid min-w-[520px] grid-cols-7 gap-x-3 gap-y-5'}>
+    <div aria-live="polite" className="mt-5 pb-2">
+      {entries.length ? <ul aria-label={discard ? 'Сброшенные карты' : 'Карты оставшейся колоды'} className={discard ? 'grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-5 md:grid-cols-7' : 'grid grid-cols-7 gap-x-1 gap-y-2 sm:gap-x-3 sm:gap-y-5'}>
         {entries.map((entry, index) => <li key={`${entry.card.rank}-${entry.card.suit}-${index}`} aria-disabled={!entry.available || undefined} aria-label={!entry.available ? `${entry.card.rank} ${SUITS[entry.card.suit].name} — нет в колоде` : undefined} title={!entry.available ? 'Нет в колоде' : undefined} className={`flex flex-col items-center gap-2 ${entry.available ? '' : 'opacity-25 grayscale'}`}>
-          <PlayingCard card={entry.card} small />
+          <PlayingCard card={entry.card} small responsive />
           {entry.player && <span className="text-xs opacity-70">{entry.player === 'white' ? 'Белые' : 'Чёрные'}</span>}
         </li>)}
       </ul> : <p className="py-8 text-center text-sm opacity-65">{discard ? (filter === 'all' ? 'В бите пока нет карт.' : 'У этого игрока пока нет карт в бите.') : 'Колода закончилась. При следующем вытягивании бита перемешается.'}</p>}

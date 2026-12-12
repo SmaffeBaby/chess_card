@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button';
 import { ArrowLeft } from 'lucide-react';
 import { NavLink } from '@/components/ui/NavLink';
 import { RoomBanner } from '@/components/rooms/RoomBanner';
@@ -13,17 +14,31 @@ import { useTrainingBoard } from '@/composables/useTrainingBoard';
 export function GameBoard({ roomId, initialRoom }: { roomId?: string; initialRoom?: RoomInfo }) {
   const board = useTrainingBoard(roomId);
   const room = board.position.room ?? initialRoom;
+  const requester = board.position.room?.takeback_requested_by;
+  const requestedByMe = requester === room?.your_color;
   const locked = board.pending || board.reviewing || (!!roomId && !board.position.room?.can_act);
+  const whiteTurn = board.fen.split(' ')[1] === 'w';
+  const turnText = whiteTurn ? 'Ход белых' : 'Ход чёрных';
+  const gameFinished = !board.reviewing && (room?.finished || board.position.outcome);
+  const liveRoom = room?.your_color && !room.waiting && board.connected && !board.reviewing;
+  const turnContext = liveRoom && !gameFinished && !requester
+    ? room.your_color === (whiteTurn ? 'white' : 'black') ? 'Ваш ход' : 'Ход соперника'
+    : null;
   const selectedAction = board.position.history.find(entry => entry.index === board.position.history_index);
   const highlightedSquares = board.reviewing ? [selectedAction?.from, selectedAction?.to].filter((square): square is string => !!square) : [];
-  return <main className="py-8 md:py-12">
-    <div className="mx-auto mb-6 max-w-[960px]"><NavLink href={roomId ? '/friends' : '/'} className="inline-flex items-center gap-2 text-sm opacity-65 hover:opacity-100"><ArrowLeft size={16} />{roomId ? 'Мои игры' : 'Главная'}</NavLink>{!roomId && <h1 className="mt-4 text-3xl font-semibold">Тренировка</h1>}</div>
+  return <main className="py-4 sm:py-8 md:py-12">
+    <div className="mx-auto mb-3 max-w-[960px]"><NavLink href={roomId ? '/friends' : '/'} className="inline-flex items-center gap-2 text-sm opacity-65 hover:opacity-100"><ArrowLeft size={16} />{roomId ? 'Мои игры' : 'Главная'}</NavLink>{!roomId && <h1 className="mt-4 text-3xl font-semibold">Тренировка</h1>}</div>
     {room && <RoomBanner room={room} connected={board.connected} onReconnect={board.reconnect} />}
-    <div className="mx-auto grid max-w-[960px] items-start gap-6 lg:grid-cols-[minmax(0,600px)_320px]">
+    <div className="mx-auto grid max-w-[960px] items-start gap-3 sm:gap-6 lg:grid-cols-[minmax(0,600px)_320px]">
       <section aria-label="Шахматная доска" className="mx-auto w-full max-w-[600px] min-w-0">
-        <div className="mb-4 flex justify-between gap-3 text-sm">
-          <span>Карточные шахматы</span>
-          <span>{board.fen.split(' ')[1] === 'w' ? 'Ход белых' : 'Ход чёрных'}{board.position.in_check ? ' · Шах' : ''}</span>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 sm:mb-4">
+          <span className="hidden text-sm sm:block">Карточные шахматы</span>
+          <div role="status" className={`flex min-h-10 w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border px-3 py-2 text-sm sm:ml-auto sm:w-auto ${whiteTurn || gameFinished ? 'border-[#6a8878] bg-white text-[#182b23]' : 'border-[#243c30] bg-[#243c30] text-white'}`}>
+            {!gameFinished && <span aria-hidden="true" className={`size-3 rounded-full border ${whiteTurn ? 'border-[#496657] bg-white' : 'border-white bg-[#0f1c15]'}`} />}
+            <span className="font-semibold">{gameFinished ? 'Партия завершена' : turnText}</span>
+            {turnContext && <span className="text-xs opacity-85">· {turnContext}</span>}
+            {!gameFinished && board.position.in_check && <span className="ml-auto rounded-full bg-[#fae5e3] px-2 py-0.5 text-xs font-semibold text-[#8e2323]">Шах</span>}
+          </div>
         </div>
         <TrainingChessboard
           fen={board.fen} connected={board.connected} pending={locked} orientation={room?.your_color ?? 'white'}
@@ -34,17 +49,33 @@ export function GameBoard({ roomId, initialRoom }: { roomId?: string; initialRoo
           onSelectSquare={board.selectSquare} onSelectionChange={board.setSelectedSquare} onMove={board.move}
         />
       </section>
-      <div className="mx-auto w-full max-w-[600px] lg:pt-9">
+      <div className="mx-auto flex w-full min-w-0 max-w-[600px] flex-col lg:pt-9">
         <BoardControls
           connected={board.connected} pending={board.pending} allowReset={!roomId}
           canUndo={board.canUndo} canRedo={board.canRedo}
+          takeback={roomId ? { enabled: !!board.position.room?.can_request_takeback && !board.reviewing, request: board.requestTakeback } : undefined}
           onUndo={board.undo} onRedo={board.redo} onReset={board.reset}
         />
+        {requester && <section aria-label="Возврат хода" className="mb-3 rounded-xl border border-border bg-muted p-3">
+          <p role="status" className="text-sm font-medium">{requestedByMe ? 'Ждём ответа соперника' : 'Соперник просит вернуть последний ход'}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {requestedByMe
+              ? <Button size="sm" variant="outline" className="h-11 sm:h-8" disabled={!board.connected || board.pending} onClick={board.cancelTakeback}>Отменить запрос</Button>
+              : <>
+                <Button size="sm" className="h-11 sm:h-8" disabled={!board.connected || board.pending} onClick={() => board.respondTakeback(true)}>Согласиться</Button>
+                <Button size="sm" variant="outline" className="h-11 sm:h-8" disabled={!board.connected || board.pending} onClick={() => board.respondTakeback(false)}>Отклонить</Button>
+              </>}
+          </div>
+        </section>}
         {board.error && <p role="alert" className="mb-3 text-sm text-[#a32626]">{board.error}</p>}
-        <MoveHistory entries={board.position.history} currentIndex={board.position.history_index} lastIndex={board.position.history_length}
-          reviewing={board.reviewing} disabled={!board.connected || board.pending} onSelect={board.seek} onReturn={board.returnToLatest} />
-        <CardPanel position={board.position} disabled={!board.connected || locked} onDraw={board.drawCard} onRestore={board.restore} />
-        <CapturedPieces pieces={board.position.captured_pieces} />
+        <div className="order-1 lg:order-0">
+          <MoveHistory entries={board.position.history} currentIndex={board.position.history_index} lastIndex={board.position.history_length}
+            reviewing={board.reviewing} disabled={!board.connected || board.pending} onSelect={board.seek} onReturn={board.returnToLatest} />
+        </div>
+        <div className="mb-3 lg:mb-0">
+          <CardPanel position={board.position} disabled={!board.connected || locked} onDraw={board.drawCard} onRestore={board.restore} />
+        </div>
+        <div className="order-2"><CapturedPieces pieces={board.position.captured_pieces} /></div>
       </div>
     </div>
     {board.confirmation && <CheckMoveDialog forfeitedMoves={board.confirmation.forfeited_moves} onConfirm={board.confirmMove} onCancel={board.cancelMove} />}
