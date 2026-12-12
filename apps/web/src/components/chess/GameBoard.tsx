@@ -7,6 +7,7 @@ import { CardPanel } from '@/components/cards/CardPanel';
 import { MoveHistory } from '@/components/chess/MoveHistory';
 import { BoardControls } from '@/components/chess/BoardControls';
 import { CapturedPieces } from '@/components/chess/CapturedPieces';
+import { RestorePieces } from '@/components/chess/RestorePieces';
 import { CheckMoveDialog } from '@/components/chess/CheckMoveDialog';
 import { TrainingChessboard } from '@/components/chess/TrainingChessboard';
 import { useTrainingBoard } from '@/composables/useTrainingBoard';
@@ -17,6 +18,8 @@ export function GameBoard({ roomId, initialRoom }: { roomId?: string; initialRoo
   const requester = board.position.room?.takeback_requested_by;
   const requestedByMe = requester === room?.your_color;
   const locked = board.pending || board.reviewing || (!!roomId && !board.position.room?.can_act);
+  const restoreRole = board.connected && !locked ? board.selectedRestoreRole : null;
+  const restoreSquares = board.position.restore_options.filter(option => option.role === restoreRole).map(option => option.square);
   const whiteTurn = board.fen.split(' ')[1] === 'w';
   const turnText = whiteTurn ? 'Ход белых' : 'Ход чёрных';
   const gameFinished = !board.reviewing && (room?.finished || board.position.outcome);
@@ -42,12 +45,14 @@ export function GameBoard({ roomId, initialRoom }: { roomId?: string; initialRoo
         </div>
         <TrainingChessboard
           fen={board.fen} connected={board.connected} pending={locked} orientation={room?.your_color ?? 'white'}
-          highlightedSquares={highlightedSquares}
+          highlightedSquares={highlightedSquares} restoreSquares={restoreSquares}
           legalMoves={board.legalMoves} selectedSquare={board.selectedSquare}
           dangerMoves={board.position.danger_moves} checkedKing={board.position.checked_king}
           captureMoves={board.position.capture_moves}
           onSelectSquare={board.selectSquare} onSelectionChange={board.setSelectedSquare} onMove={board.move}
         />
+        <RestorePieces options={board.position.restore_options} selectedRole={restoreRole}
+          disabled={!board.connected || locked} onSelect={board.selectRestoreRole} />
       </section>
       <div className="mx-auto flex w-full min-w-0 max-w-[600px] flex-col lg:pt-9">
         <BoardControls
@@ -73,7 +78,7 @@ export function GameBoard({ roomId, initialRoom }: { roomId?: string; initialRoo
             reviewing={board.reviewing} disabled={!board.connected || board.pending} onSelect={board.seek} onReturn={board.returnToLatest} />
         </div>
         <div className="mb-3 lg:mb-0">
-          <CardPanel position={board.position} disabled={!board.connected || locked} onDraw={board.drawCard} onRestore={board.restore} />
+          <CardPanel position={board.position} disabled={!board.connected || locked} onDraw={board.drawCard} />
         </div>
         <div className="order-2"><CapturedPieces pieces={board.position.captured_pieces} /></div>
       </div>

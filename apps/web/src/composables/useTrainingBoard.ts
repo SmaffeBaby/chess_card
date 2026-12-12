@@ -17,6 +17,7 @@ export function useTrainingBoard(roomId?: string) {
   const [position, setPosition] = useState(initialPosition);
   const [reviewing, setReviewing] = useState(false);
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
+  const [selectedRestoreRole, setSelectedRestoreRole] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,6 +33,7 @@ export function useTrainingBoard(roomId?: string) {
       awaitingPosition.current = false;
       setPending(false);
       setSelectedSquare(null);
+      setSelectedRestoreRole(null);
       setConfirmation(null);
       setError(message);
     }
@@ -51,6 +53,7 @@ export function useTrainingBoard(roomId?: string) {
           setPosition({ ...initialPosition, ...data });
           if (data.room) setReviewing(data.room.reviewing);
           setSelectedSquare(null);
+          setSelectedRestoreRole(null);
           setConfirmation(null);
           awaitingPosition.current = false;
           setPending(false);
@@ -73,6 +76,7 @@ export function useTrainingBoard(roomId?: string) {
     awaitingPosition.current = true;
     setPending(true);
     setSelectedSquare(null);
+    setSelectedRestoreRole(null);
     return true;
   }
   function move(source: string, target: string) {
@@ -80,8 +84,19 @@ export function useTrainingBoard(roomId?: string) {
     const uci = findLegalMove(position.legal_moves, source, target);
     return uci ? send({ type: 'move', uci }) : false;
   }
+  function selectRestoreRole(role: string) {
+    setSelectedSquare(null);
+    setSelectedRestoreRole(current => current === role ? null : role);
+  }
   function selectSquare(square: string) {
     if (!connected || awaitingPosition.current || confirmation || reviewing || (roomId && !position.room?.can_act)) return;
+    if (selectedRestoreRole) {
+      if (position.restore_options.some(option => option.role === selectedRestoreRole && option.square === square)) {
+        send({ type: 'restore', role: selectedRestoreRole, square });
+        return;
+      }
+      setSelectedRestoreRole(null);
+    }
     if (selectedSquare === square) { setSelectedSquare(null); return; }
     if (selectedSquare && move(selectedSquare, square)) return;
     setSelectedSquare(position.legal_moves.some(uci => uci.startsWith(square)) ? square : null);
@@ -106,10 +121,10 @@ export function useTrainingBoard(roomId?: string) {
     position, fen: position.fen, legalMoves: position.legal_moves,
     canUndo: position.can_undo, canRedo: position.can_redo,
     selectedSquare, connected, pending: pending || !!confirmation, error, confirmation,
+    selectedRestoreRole, selectRestoreRole,
     move, selectSquare, setSelectedSquare, confirmMove,
     cancelMove: () => setConfirmation(null),
     drawCard: () => (!roomId || position.room?.can_act) && send({ type: 'draw_card' }),
-    restore: (role: string, square: string) => (!roomId || position.room?.can_act) && send({ type: 'restore', role, square }),
     requestTakeback: () => send({ type: 'request_takeback' }),
     cancelTakeback: () => send({ type: 'cancel_takeback' }),
     respondTakeback: (accept: boolean) => send({ type: 'respond_takeback', accept }),

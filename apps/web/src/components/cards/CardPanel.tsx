@@ -2,17 +2,15 @@ import { useState } from 'react';
 import { CardCollectionDialog } from '@/components/cards/CardCollectionDialog';
 import { Button } from '@/components/ui/button';
 import { PlayingCard } from '@/components/cards/PlayingCard';
-import { PIECE_NAMES, PIECE_SYMBOLS } from '@/constants/cards';
 import type { TrainingPosition } from '@/types/training';
 
 interface CardPanelProps {
   position: TrainingPosition;
   disabled: boolean;
   onDraw: () => void;
-  onRestore: (role: string, square: string) => void;
 }
 
-export function CardPanel({ position: p, disabled, onDraw, onRestore }: CardPanelProps) {
+export function CardPanel({ position: p, disabled, onDraw }: CardPanelProps) {
   const [collection, setCollection] = useState<'deck' | 'discard' | null>(null);
   const faceCard = p.active_card && ['J', 'Q', 'K'].includes(p.active_card.rank);
   return <aside aria-label="Игральные карты" className="space-y-3 rounded-2xl border border-border bg-white/40 p-4 sm:space-y-5 sm:p-5">
@@ -38,14 +36,7 @@ export function CardPanel({ position: p, disabled, onDraw, onRestore }: CardPane
     {p.active_card && <div className="rounded-xl bg-muted p-3 text-sm">
       {faceCard ? 'Сделайте один ход или восстановите потерянную фигуру.' : `Сделайте ход фигурами. Осталось действий: ${p.moves_remaining}.`}
       {p.active_card.rank === 'J' || p.active_card.rank === 'Q' ? <p className="mt-1 opacity-70">Ферзя можно восстановить только картой K.</p> : null}
-    </div>}
-    {faceCard && <div>
-      <h3 className="mb-2 text-sm font-semibold">Восстановить фигуру</h3>
-      {p.restore_options.length ? <div className="grid grid-cols-2 gap-2">
-        {p.restore_options.map(option => <Button key={`${option.role}-${option.square}`} variant="outline" size="sm" className="h-11 px-2 sm:h-8" disabled={disabled} onClick={() => onRestore(option.role, option.square)}>
-          <span aria-hidden="true" className="text-xl">{PIECE_SYMBOLS[option.piece]}</span>{PIECE_NAMES[option.role]} · {option.square}
-        </Button>)}
-      </div> : <p className="text-sm opacity-65">Нет потерянных фигур, которые можно безопасно вернуть на свободную исходную клетку.</p>}
+      {faceCard && !p.restore_options.length && <p className="mt-1 opacity-70">Сейчас нет фигур, доступных для восстановления.</p>}
     </div>}
     <details className="border-t border-border pt-3 text-sm">
       <summary className="cursor-pointer font-medium">Правила карт</summary>

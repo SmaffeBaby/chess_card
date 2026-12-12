@@ -12,19 +12,20 @@ interface TrainingChessboardProps {
   dangerMoves: string[];
   captureMoves: string[];
   highlightedSquares: string[];
+  restoreSquares: string[];
   checkedKing: string | null;
   onSelectSquare: (square: string) => void;
   onSelectionChange: (square: string | null) => void;
   onMove: (source: string, target: string) => boolean;
 }
 
-export function TrainingChessboard({ fen, orientation = 'white', connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, highlightedSquares, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
+export function TrainingChessboard({ fen, orientation = 'white', connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, highlightedSquares, restoreSquares, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
   const squareStyles = getSquareStyles(selectedSquare, legalMoves, dangerMoves, checkedKing, captureMoves, highlightedSquares);
   return <div className="overflow-hidden rounded-lg border-4 border-[#243c30] sm:rounded-xl sm:border-8 shadow-xl">
     <Chessboard options={{
       position: fen,
       boardOrientation: orientation,
-      allowDragging: connected && !pending,
+      allowDragging: connected && !pending && !restoreSquares.length,
       canDragPiece: ({ square }) => !!square && legalMoves.some(uci => uci.startsWith(square)),
       darkSquareStyle: { backgroundColor: '#78947c' },
       lightSquareStyle: { backgroundColor: '#e9e9d8' },
@@ -35,6 +36,11 @@ export function TrainingChessboard({ fen, orientation = 'white', connected, pend
         const capture = !!uci && captureMoves.includes(uci);
         return <div className="relative h-full w-full" style={squareStyles[square]}>
           {children}
+          {restoreSquares.includes(square) && <button type="button" aria-label={`Восстановить на ${square}`}
+            className="absolute inset-0 z-10 grid size-full cursor-pointer place-items-center border-2 border-[#243c30]/55 bg-[#dbe6a0]/80 hover:bg-[#dbe6a0] focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#243c30]"
+            onClick={event => { event.stopPropagation(); onSelectSquare(square); }}>
+            <span aria-hidden="true" className="size-1/4 rounded-full border-2 border-[#243c30]" />
+          </button>}
           {(dangerous || capture) && <span role="img" aria-label={capture ? (dangerous ? 'Взятие: после хода фигура под боем' : 'Можно съесть фигуру') : 'После хода фигура под боем'} title={capture ? (dangerous ? 'Можно съесть фигуру, но после хода ваша фигура окажется под боем' : 'Можно съесть фигуру') : 'После хода фигура окажется под боем'} className={`pointer-events-none absolute inset-0 z-10 m-auto flex h-[45%] w-[45%] items-center justify-center rounded-full bg-[#fff4e8]/95 ${capture ? 'text-primary' : 'text-[#a32626]'}`}>
             {capture ? <Sword aria-hidden="true" className="h-[85%] w-[85%]" strokeWidth={2.5} /> : <Skull aria-hidden="true" className="h-[85%] w-[85%]" strokeWidth={2.5} />}
           </span>}
