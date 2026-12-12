@@ -1,0 +1,88 @@
+// Isolated confirmed fixtures; setup deletes their outbox records atomically to avoid test emails.
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+if (!process.env.CHESS_TLS_READY) {
+  const root=execFileSync('mkcert',['-CAROOT'],{encoding:'utf8'}).trim();
+  const result=spawnSync(process.execPath,[fileURLToPath(import.meta.url),...process.argv.slice(2)],{env:{...process.env,NODE_EXTRA_CA_CERTS:join(root,'rootCA.pem'),CHESS_TLS_READY:'1'},stdio:'inherit'});
+  process.exit(result.status ?? 1);
+}
+const env=Object.fromEntries(readFileSync(new URL('../infra/supabase/runtime/.env',import.meta.url),'utf8').split('\n').filter(l=>l&&!l.startsWith('#')&&l.includes('=')).map(l=>[l.slice(0,l.indexOf('=')),l.slice(l.indexOf('=')+1)]));
+const authBase='http://127.0.0.1:8000/auth/v1';
+const base='https://localhost:3443';
+const admin={apikey:env.SERVICE_ROLE_KEY,Authorization:`Bearer ${env.SERVICE_ROLE_KEY}`,'Content-Type':'application/json'};
+const fixtures=[];const sockets=[];let success=false;
+const timeout=setTimeout(()=>{console.error('Friends integration timeout');process.exit(1)},180000);
+function sql(query){return execFileSync('docker',['exec','-i','chess-supabase-db','psql','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1','-At'],{input:query,encoding:'utf8',stdio:['pipe','pipe','pipe']}).trim();}
+async function api(path,user,method='GET',body){const response=await fetch(base+'/api/rooms'+path,{method,headers:{...(user?{Authorization:`Bearer ${user.token}`} : {}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});return {status:response.status,data:await response.json()};}
+class Client {
+ constructor(room,user){
+  this.queue=[];this.waiters=[];this.latest=null;
+  this.socket=new WebSocket(`${base.replace('https:','wss:')}/api/rooms/${room}/ws`);
+  sockets.push(this);
+  this.socket.onopen=()=>this.socket.send(JSON.stringify({type:'authenticate',token:user.token}));
+  this.socket.onmessage=({data})=>{const message=JSON.parse(data);if(message.type==='position')this.latest=message;const waiter=this.waiters.shift();if(waiter)waiter(message);else this.queue.push(message)};
+  this.socket.onerror=()=>{};
+ }
+ next(){if(this.queue.length)return Promise.resolve(this.queue.shift());return new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(new Error('WebSocket response timeout')),15000);this.waiters.push(message=>{clearTimeout(t);resolve(message)})})}
+ send(command,revision=this.latest.room.revision){this.socket.send(JSON.stringify({type:'action',revision,command}))}
+ close(){this.socket.close()}
+}
+async function position(client){const message=await client.next();assert.equal(message.type,'position');return message}
+async function rejected(client,command,revision){client.send(command,revision);assert.equal((await client.next()).type,'error');return position(client)}
+try {
+ for(const name of ['Алиса','Борис','Вера']){
+  const fixture={email:`friend-smoke-${randomUUID()}@example.com`,password:randomUUID()+'aA1!',name};
+  const response=await fetch(authBase+'/admin/users',{method:'POST',headers:admin,body:JSON.stringify({email:fixture.email,password:fixture.password,email_confirm:false,user_metadata:{display_name:`Тест ${name}`}})});
+  assert.equal(response.status,200);fixture.id=(await response.json()).id;assert.match(fixture.id,/^[a-f0-9-]{36}$/);fixtures.push(fixture);
+ }
+ const ids=fixtures.map(f=>`'${f.id}'`).join(',');
+ sql(`begin; update auth.users set email_confirmed_at=now() where id in (${ids}); delete from chess_private.registration_notifications where user_id in (${ids}); commit;`);
+ for(const fixture of fixtures){const response=await fetch(authBase+'/token?grant_type=password',{method:'POST',headers:{apikey:env.SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},body:JSON.stringify({email:fixture.email,password:fixture.password})});assert.equal(response.status,200);fixture.token=(await response.json()).access_token;}
+ const [alice,bob,eve]=fixtures;
+ assert.equal((await api('',null)).status,401,'rooms require authentication');
+ const created=await api('',alice,'POST',{color:'white'});assert.equal(created.status,200);const room=created.data;assert.equal(room.your_color,'white');assert(room.waiting);
+ const a=new Client(room.id,alice);await position(a);assert(!a.latest.room.can_act);
+ await rejected(a,{type:'draw_card'});
+ assert.equal((await api(`/${room.id}/join`,bob,'POST')).status,200);
+ await position(a);assert(a.latest.room.can_act);
+ const b=new Client(room.id,bob);await position(b);assert.equal(b.latest.room.your_color,'black');assert(!b.latest.room.can_act);
+ assert.equal((await api(`/${room.id}/join`,eve,'POST')).status,409,'third player cannot claim a seat');
+ const outsider=new Client(room.id,eve);assert.equal((await outsider.next()).type,'error');outsider.close();
+ await rejected(b,{type:'draw_card'});
+ a.send({type:'draw_card'});await Promise.all([position(a),position(b)]);assert.deepEqual(a.latest.active_card,b.latest.active_card);
+ const steps=a.latest.moves_remaining;
+ for(let step=0;step<steps;step++){
+  const uci=['g1f3','f3g1'].find(move=>a.latest.legal_moves.includes(move));assert(uci);
+  a.send({type:'move',uci});await Promise.all([position(a),position(b)]);assert.equal(a.latest.fen,b.latest.fen);
+ }
+ assert(b.latest.room.can_act);assert(!a.latest.room.can_act);
+ a.send({type:'seek',index:1});await position(a);assert(a.latest.room.reviewing);assert.equal(a.latest.history_index,1);
+ b.send({type:'draw_card'});await Promise.all([position(a),position(b)]);assert.equal(a.latest.history_index,1);assert.equal(b.latest.history_index,b.latest.history_length);assert(a.latest.history_length>1);
+ await rejected(a,{type:'move',uci:'g1f3'});
+ a.send({type:'seek',index:b.latest.history_length});await position(a);assert(!a.latest.room.reviewing);assert.equal(a.latest.fen,b.latest.fen);
+ await rejected(b,{type:'move',uci:'g8f6'},b.latest.room.revision-1);
+ b.send({type:'move',uci:'g8f6'});await Promise.all([position(a),position(b)]);assert.equal(a.latest.fen,b.latest.fen);
+ a.send({type:'reset'});assert.equal((await a.next()).type,'error');
+ console.log('Friends: synchronized turns, access checks and private history OK');
+ const saved={fen:b.latest.fen,active:b.latest.active_card,remaining:b.latest.moves_remaining,history:b.latest.history_length};
+ const black=(await api('',alice,'POST',{color:'black'})).data;assert.equal(black.your_color,'black');
+ const joined=(await api(`/${black.id}/join`,bob,'POST')).data;assert.equal(joined.your_color,'white');
+ const random=(await api('',alice,'POST',{color:'random'})).data;assert(['white','black'].includes(random.your_color));
+ assert.equal(new Set([room.id,black.id,random.id]).size,3);
+ const listed=await api('',alice);assert.equal(listed.status,200);assert(listed.data.some(r=>r.id===room.id)&&listed.data.some(r=>r.id===black.id)&&listed.data.some(r=>r.id===random.id));
+ a.close();b.close();
+ console.log('Friends: side choices and multiple active games OK; checking restart');
+ execFileSync('docker',['compose','restart','server'],{stdio:'pipe'});
+ for(let attempt=0;attempt<60;attempt++){try{if((await fetch(base+'/api/health')).ok)break}catch{}await new Promise(r=>setTimeout(r,1000));}
+ const rejoined=new Client(room.id,bob);await position(rejoined);assert.equal(rejoined.latest.fen,saved.fen);assert.deepEqual(rejoined.latest.active_card,saved.active);assert.equal(rejoined.latest.moves_remaining,saved.remaining);assert.equal(rejoined.latest.history_length,saved.history);rejoined.close();
+ if(process.argv.includes('--keep'))writeFileSync('/tmp/chess-friend-fixtures.json',JSON.stringify({users:fixtures,rooms:{main:room.id,black:black.id,random:random.id}}),{mode:0o600});
+ console.log('Friends: side choice, unique IDs, multiple rooms, authenticated seats, turn/revision protection, synchronized moves, private history and persistence across server restart OK');
+ success=true;
+} finally {
+ for(const socket of sockets)socket.close();clearTimeout(timeout);
+ if(!success||!process.argv.includes('--keep'))for(const fixture of fixtures){if(fixture.id)await fetch(`${authBase}/admin/users/${fixture.id}`,{method:'DELETE',headers:admin})}
+}

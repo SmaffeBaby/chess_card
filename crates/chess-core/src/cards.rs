@@ -1,8 +1,9 @@
+use rand::SeedableRng;
 use rand::seq::SliceRandom;
-use rand::{SeedableRng, rngs::StdRng};
-use serde::Serialize;
+use rand_chacha::ChaCha12Rng;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Rank {
     #[serde(rename = "2")]
     Two,
@@ -30,7 +31,7 @@ impl Rank {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Suit {
     Hearts,
@@ -39,18 +40,18 @@ pub enum Suit {
     Spades,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Card {
     pub rank: Rank,
     pub suit: Suit,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Deck {
     pub draw: Vec<Card>,
     pub discard: Vec<Card>,
     pub shuffles: u32,
-    rng: StdRng,
+    rng: ChaCha12Rng,
 }
 
 impl Default for Deck {
@@ -59,7 +60,7 @@ impl Default for Deck {
             draw: Vec::with_capacity(28),
             discard: Vec::new(),
             shuffles: 0,
-            rng: StdRng::from_rng(&mut rand::rng()),
+            rng: ChaCha12Rng::from_rng(&mut rand::rng()),
         };
         for suit in [Suit::Hearts, Suit::Diamonds, Suit::Clubs, Suit::Spades] {
             for rank in [

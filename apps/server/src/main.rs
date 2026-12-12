@@ -2,10 +2,11 @@ mod api;
 mod auth;
 mod matchmaking;
 mod registration_mail;
+mod rooms;
 mod websocket;
 use axum::{
     Router,
-    routing::{any, get},
+    routing::{any, get, post},
 };
 use game_manager::GameManager;
 use std::{sync::Arc, time::Duration};
@@ -20,6 +21,7 @@ pub struct AppState {
     pub games: Arc<GameManager>,
     pub db: Option<database::Pool>,
     pub http: reqwest::Client,
+    pub rooms: Arc<rooms::RoomHub>,
 }
 #[tokio::main]
 async fn main() {
@@ -32,6 +34,7 @@ async fn main() {
         .map(|url| database::pool(&url).expect("Invalid DATABASE_URL"));
     let state = AppState {
         games: Arc::default(),
+        rooms: Arc::default(),
         db,
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
@@ -46,6 +49,10 @@ async fn main() {
         .route("/api/me", get(auth::me))
         .route("/api/openapi.json", get(api::openapi))
         .route("/api/ws", any(websocket::upgrade))
+        .route("/api/rooms", get(rooms::list).post(rooms::create))
+        .route("/api/rooms/{id}", get(rooms::get))
+        .route("/api/rooms/{id}/join", post(rooms::join))
+        .route("/api/rooms/{id}/ws", any(rooms::upgrade))
         .route(
             "/api/{*path}",
             any(|| async { axum::http::StatusCode::NOT_FOUND }),

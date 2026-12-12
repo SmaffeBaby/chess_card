@@ -1,3 +1,4 @@
+import type { RoomState } from '@/types/rooms';
 export type CardRank = '2' | '3' | '4' | 'J' | 'Q' | 'K' | 'A';
 export type CardSuit = 'hearts' | 'diamonds' | 'clubs' | 'spades';
 export type PlayingCard = { rank: CardRank; suit: CardSuit };
@@ -24,6 +25,7 @@ export type TrainingCommand =
 
 export type TrainingPosition = {
   type: 'position';
+  room?: RoomState;
   fen: string;
   legal_moves: string[];
   can_undo: boolean;

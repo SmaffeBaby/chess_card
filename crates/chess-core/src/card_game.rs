@@ -1,18 +1,24 @@
 use crate::cards::{Card, Deck, Rank};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use shakmaty::{
     Board, CastlingMode, Chess, Color, EnPassantMode, FromSetup, Piece, Position, Role, Square,
     fen::Fen, uci::UciMove,
 };
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct State {
+    #[serde(
+        serialize_with = "serialize_position",
+        deserialize_with = "deserialize_position"
+    )]
     position: Chess,
     deck: Deck,
     active: Option<Card>,
     remaining: u8,
+    #[serde(with = "captured_serde")]
     captured: Vec<Piece>,
     outcome: Option<String>,
+    #[serde(with = "owner_serde")]
     active_owner: Option<Color>,
     discarded: Vec<DiscardedCard>,
     event: Option<HistoryAction>,
@@ -34,7 +40,7 @@ impl Default for State {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 pub struct CardGame {
     state: State,
     past: Vec<State>,
@@ -48,13 +54,13 @@ pub struct RestoreOption {
     pub piece: String,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DiscardedCard {
     pub card: Card,
     pub player: String,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct HistoryAction {
     pub player: String,
     pub card: Card,
@@ -104,6 +110,84 @@ fn from_setup(setup: shakmaty::Setup) -> Result<Chess, String> {
         .or_else(|e| e.ignore_impossible_check())
         .or_else(|e| e.ignore_too_much_material())
         .map_err(|_| "После действия король должен быть в безопасности".into())
+}
+
+fn serialize_position<S: serde::Serializer>(
+    position: &Chess,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&Fen::from_position(position, EnPassantMode::Always).to_string())
+}
+fn deserialize_position<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Chess, D::Error> {
+    let fen = String::deserialize(deserializer)?
+        .parse::<Fen>()
+        .map_err(serde::de::Error::custom)?;
+    from_setup(fen.into_setup()).map_err(serde::de::Error::custom)
+}
+
+mod owner_serde {
+    use super::*;
+    pub fn serialize<S: serde::Serializer>(
+        color: &Option<Color>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        color.map(|c| c == Color::White).serialize(serializer)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Color>, D::Error> {
+        Ok(Option::<bool>::deserialize(deserializer)?
+            .map(|white| if white { Color::White } else { Color::Black }))
+    }
+}
+mod captured_serde {
+    use super::*;
+    pub fn serialize<S: serde::Serializer>(
+        pieces: &[Piece],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        pieces
+            .iter()
+            .map(|p| {
+                format!(
+                    "{}{}",
+                    if p.color == Color::White { 'w' } else { 'b' },
+                    p.role.upper_char()
+                )
+            })
+            .collect::<Vec<_>>()
+            .serialize(serializer)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<Piece>, D::Error> {
+        Vec::<String>::deserialize(deserializer)?
+            .into_iter()
+            .map(|code| {
+                let bytes = code.as_bytes();
+                if bytes.len() != 2 {
+                    return Err(serde::de::Error::custom("invalid piece"));
+                }
+                let color = match bytes[0] {
+                    b'w' => Color::White,
+                    b'b' => Color::Black,
+                    _ => return Err(serde::de::Error::custom("invalid color")),
+                };
+                let role = match bytes[1] {
+                    b'P' => Role::Pawn,
+                    b'N' => Role::Knight,
+                    b'B' => Role::Bishop,
+                    b'R' => Role::Rook,
+                    b'Q' => Role::Queen,
+                    b'K' => Role::King,
+                    _ => return Err(serde::de::Error::custom("invalid role")),
+                };
+                Ok(Piece { color, role })
+            })
+            .collect()
+    }
 }
 
 impl CardGame {
@@ -842,6 +926,44 @@ mod tests {
         assert_eq!(game.view().history.len(), 2);
         assert_eq!(game.view().history[1].action.forfeited_moves, 3);
         assert!(game.view().history[1].action.label.contains("Шах"));
+    }
+    #[test]
+    fn persisted_game_keeps_captures_history_and_rng_state() {
+        let mut game = CardGame::default();
+        for (rank, uci) in [(Rank::A, "e2e4"), (Rank::A, "d7d5"), (Rank::J, "e4d5")] {
+            force_card(&mut game, rank);
+            game.draw_card().unwrap();
+            game.play(uci, true).unwrap();
+        }
+        game.seek(2).unwrap();
+        let saved = serde_json::to_string(&game).unwrap();
+        let mut loaded: CardGame = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            serde_json::to_value(game.view()).unwrap(),
+            serde_json::to_value(loaded.view()).unwrap()
+        );
+        game.seek(6).unwrap();
+        loaded.seek(6).unwrap();
+        assert_eq!(loaded.view().captured_pieces, vec!["bP"]);
+        game.draw_card().unwrap();
+        loaded.draw_card().unwrap();
+        assert_eq!(game.state.active, loaded.state.active);
+        assert_eq!(game.state.deck.draw, loaded.state.deck.draw);
+        let mut deck = game.state.deck.clone();
+        deck.discard.extend(std::mem::take(&mut deck.draw));
+        let mut restored: crate::cards::Deck =
+            serde_json::from_str(&serde_json::to_string(&deck).unwrap()).unwrap();
+        assert_eq!(deck.take(), restored.take());
+        assert_eq!(deck.draw, restored.draw);
+    }
+    #[test]
+    fn persisted_position_preserves_en_passant() {
+        let game = custom("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", Rank::A);
+        let mut loaded: CardGame =
+            serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        assert!(loaded.view().capture_moves.contains(&"e5d6".into()));
+        loaded.play("e5d6", true).unwrap();
+        assert_eq!(loaded.view().captured_pieces, vec!["bP"]);
     }
     #[test]
     fn queen_restoration_and_card_restrictions() {

@@ -46,3 +46,76 @@ pub async fn finish_registration_notification(
     .await?;
     Ok(())
 }
+
+#[derive(sqlx::FromRow)]
+pub struct FriendRoom {
+    pub id: String,
+    pub creator_id: String,
+    pub white_id: Option<String>,
+    pub black_id: Option<String>,
+    pub white_name: Option<String>,
+    pub black_name: Option<String>,
+    pub state: String,
+    pub revision: i64,
+    pub finished: bool,
+    pub updated_at: String,
+}
+const ROOM_COLUMNS: &str = "id::text, creator_id::text, white_id::text, black_id::text, \
+ (select display_name from public.profiles where profiles.id=friend_games.white_id) as white_name, \
+ (select display_name from public.profiles where profiles.id=friend_games.black_id) as black_name, \
+ state::text, revision, finished, to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as updated_at";
+
+pub async fn create_friend_room(
+    pool: &Pool,
+    owner: &str,
+    color: &str,
+    state: &str,
+) -> Result<FriendRoom, sqlx::Error> {
+    let id: String = sqlx::query_scalar("INSERT INTO chess_private.friend_games(creator_id,white_id,black_id,state) VALUES($1::uuid,CASE WHEN $2='white' THEN $1::uuid END,CASE WHEN $2='black' THEN $1::uuid END,$3::jsonb) RETURNING id::text")
+        .bind(owner).bind(color).bind(state).fetch_one(pool).await?;
+    get_friend_room(pool, &id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)
+}
+pub async fn get_friend_room(pool: &Pool, id: &str) -> Result<Option<FriendRoom>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {ROOM_COLUMNS} FROM chess_private.friend_games WHERE id=$1::uuid"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+pub async fn list_friend_rooms(pool: &Pool, user: &str) -> Result<Vec<FriendRoom>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {ROOM_COLUMNS} FROM chess_private.friend_games WHERE (white_id=$1::uuid OR black_id=$1::uuid) AND NOT finished ORDER BY updated_at DESC LIMIT 100"))
+        .bind(user).fetch_all(pool).await
+}
+pub async fn lock_friend_room(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+) -> Result<Option<FriendRoom>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {ROOM_COLUMNS} FROM chess_private.friend_games WHERE id=$1::uuid FOR UPDATE"
+    ))
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+}
+pub async fn join_friend_room(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+    user: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE chess_private.friend_games SET white_id=CASE WHEN white_id IS NULL THEN $2::uuid ELSE white_id END, black_id=CASE WHEN white_id IS NOT NULL AND black_id IS NULL THEN $2::uuid ELSE black_id END,revision=revision+1,updated_at=now() WHERE id=$1::uuid")
+        .bind(id).bind(user).execute(&mut **tx).await?;
+    Ok(())
+}
+pub async fn save_friend_room(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+    state: &str,
+    finished: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE chess_private.friend_games SET state=$2::jsonb,finished=$3,revision=revision+1,updated_at=now() WHERE id=$1::uuid")
+        .bind(id).bind(state).bind(finished).execute(&mut **tx).await?;
+    Ok(())
+}

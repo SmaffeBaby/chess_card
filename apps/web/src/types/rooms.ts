@@ -1,0 +1,13 @@
+import type { PlayerColor } from '@/types/training';
+export type ColorChoice = PlayerColor | 'random';
+export type RoomInfo = {
+  id: string;
+  your_color: PlayerColor | null;
+  white_name: string | null;
+  black_name: string | null;
+  waiting: boolean;
+  finished: boolean;
+  updated_at: string;
+  revision: number;
+};
+export type RoomState = RoomInfo & { can_act: boolean; reviewing: boolean };

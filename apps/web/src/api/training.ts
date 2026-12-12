@@ -1,7 +1,7 @@
 import type { TrainingCommand, TrainingMessage } from '@/types/training';
 import { CONNECTION_ERROR } from '@/constants/chess';
 
-interface TrainingHandlers {
+export interface TrainingHandlers {
   onOpen: () => void;
   onClose: () => void;
   onError: (message: string) => void;

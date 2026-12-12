@@ -25,7 +25,7 @@ pub async fn me(
     let claims = verify(&state, token).await?;
     Ok(Json(claims))
 }
-async fn verify(state: &AppState, token: &str) -> Result<Claims, StatusCode> {
+pub(crate) async fn verify(state: &AppState, token: &str) -> Result<Claims, StatusCode> {
     let invalid = StatusCode::UNAUTHORIZED;
     let header = decode_header(token).map_err(|_| invalid)?;
     let key = match header.alg {

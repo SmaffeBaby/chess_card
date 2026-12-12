@@ -4,6 +4,7 @@ import { findLegalMove, getSquareStyles } from '@/utils/chess';
 
 interface TrainingChessboardProps {
   fen: string;
+  orientation?: 'white' | 'black';
   connected: boolean;
   pending: boolean;
   legalMoves: string[];
@@ -17,11 +18,12 @@ interface TrainingChessboardProps {
   onMove: (source: string, target: string) => boolean;
 }
 
-export function TrainingChessboard({ fen, connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, highlightedSquares, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
+export function TrainingChessboard({ fen, orientation = 'white', connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, highlightedSquares, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
   const squareStyles = getSquareStyles(selectedSquare, legalMoves, dangerMoves, checkedKing, captureMoves, highlightedSquares);
   return <div className="overflow-hidden rounded-xl border-8 border-[#243c30] shadow-xl">
     <Chessboard options={{
       position: fen,
+      boardOrientation: orientation,
       allowDragging: connected && !pending,
       canDragPiece: ({ square }) => !!square && legalMoves.some(uci => uci.startsWith(square)),
       darkSquareStyle: { backgroundColor: '#78947c' },

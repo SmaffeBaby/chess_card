@@ -6,3 +6,7 @@ edition.workspace = true
 shakmaty.workspace = true
 serde.workspace = true
 rand = "0.9"
+rand_chacha = { version = "0.9", features = ["serde"] }
+
+[dev-dependencies]
+serde_json.workspace = true

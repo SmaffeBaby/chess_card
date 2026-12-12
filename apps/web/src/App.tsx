@@ -1,9 +1,20 @@
+import { lazy, Suspense } from 'react';
 import { AppHeader } from '@/components/layout/AppHeader';
-import { TrainingView } from '@/views/TrainingView';
+import { NavLink } from '@/components/ui/NavLink';
+import { HomeView } from '@/views/HomeView';
+import { FriendsView } from '@/views/FriendsView';
+import { usePathname } from '@/router';
+
+const TrainingView = lazy(() => import('@/views/TrainingView').then(module => ({ default: module.TrainingView })));
+const RoomView = lazy(() => import('@/views/RoomView').then(module => ({ default: module.RoomView })));
 
 export default function App() {
+  const path = usePathname().replace(/\/+$/, '') || '/';
+  const roomId = path.match(/^\/game\/([0-9a-f-]{36})\/?$/i)?.[1].toLowerCase();
   return <div className="mx-auto max-w-6xl px-5 py-8 md:px-10">
     <AppHeader />
-    <TrainingView />
+    <Suspense fallback={<main className="py-12 text-sm opacity-60" aria-live="polite">Загружаем доску…</main>}>
+    {path === '/' ? <HomeView /> : path === '/training' ? <TrainingView /> : path === '/friends' ? <FriendsView /> : roomId ? <RoomView id={roomId} /> : <main className="py-16"><h1 className="text-3xl font-semibold">Страница не найдена</h1><NavLink href="/" className="mt-5 inline-block text-primary underline">На главную</NavLink></main>}
+    </Suspense>
   </div>;
 }

@@ -1,3 +1,4 @@
+import { connectRoomBoard } from '@/api/rooms';
 import { useEffect, useRef, useState } from 'react';
 import { connectTrainingBoard } from '@/api/training';
 import type { TrainingConnection } from '@/api/training';
@@ -12,7 +13,7 @@ const initialPosition: TrainingPosition = {
   restore_options: [], outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], captured_pieces: [], capture_moves: [], history: [], history_index: 0, history_length: 0,
 };
 
-export function useTrainingBoard() {
+export function useTrainingBoard(roomId?: string) {
   const [position, setPosition] = useState(initialPosition);
   const [reviewing, setReviewing] = useState(false);
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
@@ -20,10 +21,13 @@ export function useTrainingBoard() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<CheckConfirmation | null>(null);
+  const [reconnectId, setReconnectId] = useState(0);
+  const retries = useRef(0);
   const connection = useRef<TrainingConnection | null>(null);
   const awaitingPosition = useRef(false);
 
   useEffect(() => {
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     function onError(message: string) {
       awaitingPosition.current = false;
       setPending(false);
@@ -31,13 +35,21 @@ export function useTrainingBoard() {
       setConfirmation(null);
       setError(message);
     }
-    const session = connectTrainingBoard({
-      onOpen: () => setConnected(true),
-      onClose: () => { setConnected(false); onError(CONNECTION_ERROR); },
+    const connect = roomId ? (handlers: Parameters<typeof connectTrainingBoard>[0]) => connectRoomBoard(roomId, handlers) : connectTrainingBoard;
+    const session = connect({
+      onOpen: () => { setConnected(true); setError(null); retries.current = 0; },
+      onClose: () => {
+        setConnected(false); onError(CONNECTION_ERROR);
+        if (roomId && retries.current < 5) {
+          const delay = Math.min(15000, 1000 * 2 ** retries.current++);
+          reconnectTimer = setTimeout(() => setReconnectId(value => value + 1), delay);
+        }
+      },
       onError,
       onMessage: data => {
         if (data.type === 'position') {
           setPosition({ ...initialPosition, ...data });
+          if (data.room) setReviewing(data.room.reviewing);
           setSelectedSquare(null);
           setConfirmation(null);
           awaitingPosition.current = false;
@@ -53,8 +65,8 @@ export function useTrainingBoard() {
       },
     });
     connection.current = session;
-    return () => { session.close(); connection.current = null; };
-  }, []);
+    return () => { clearTimeout(reconnectTimer); session.close(); connection.current = null; };
+  }, [roomId, reconnectId]);
 
   function send(command: TrainingCommand) {
     if (awaitingPosition.current || !connection.current?.send(command)) return false;
@@ -64,12 +76,12 @@ export function useTrainingBoard() {
     return true;
   }
   function move(source: string, target: string) {
-    if (confirmation || reviewing) return false;
+    if (confirmation || reviewing || (roomId && !position.room?.can_act)) return false;
     const uci = findLegalMove(position.legal_moves, source, target);
     return uci ? send({ type: 'move', uci }) : false;
   }
   function selectSquare(square: string) {
-    if (!connected || awaitingPosition.current || confirmation || reviewing) return;
+    if (!connected || awaitingPosition.current || confirmation || reviewing || (roomId && !position.room?.can_act)) return;
     if (selectedSquare === square) { setSelectedSquare(null); return; }
     if (selectedSquare && move(selectedSquare, square)) return;
     setSelectedSquare(position.legal_moves.some(uci => uci.startsWith(square)) ? square : null);
@@ -90,15 +102,16 @@ export function useTrainingBoard() {
 
   return {
     reviewing, seek, returnToLatest,
+    reconnect: () => { retries.current = 0; setReconnectId(value => value + 1); },
     position, fen: position.fen, legalMoves: position.legal_moves,
     canUndo: position.can_undo, canRedo: position.can_redo,
     selectedSquare, connected, pending: pending || !!confirmation, error, confirmation,
     move, selectSquare, setSelectedSquare, confirmMove,
     cancelMove: () => setConfirmation(null),
-    drawCard: () => send({ type: 'draw_card' }),
-    restore: (role: string, square: string) => send({ type: 'restore', role, square }),
-    undo: () => send({ type: 'undo' }),
-    redo: () => send({ type: 'redo' }),
-    reset: () => { if (send({ type: 'reset' })) setReviewing(false); },
+    drawCard: () => (!roomId || position.room?.can_act) && send({ type: 'draw_card' }),
+    restore: (role: string, square: string) => (!roomId || position.room?.can_act) && send({ type: 'restore', role, square }),
+    undo: () => roomId ? seek(Math.max(0, position.history_index - 1)) : send({ type: 'undo' }),
+    redo: () => roomId ? seek(Math.min(position.history_length, position.history_index + 1)) : send({ type: 'redo' }),
+    reset: () => { if (!roomId && send({ type: 'reset' })) setReviewing(false); },
   };
 }

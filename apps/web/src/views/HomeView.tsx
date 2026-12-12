@@ -1,0 +1,24 @@
+import { ArrowUpRight, GraduationCap, Users } from 'lucide-react';
+import { NavLink } from '@/components/ui/NavLink';
+import { ActiveGames } from '@/components/rooms/ActiveGames';
+import { useAuth } from '@/composables/useAuth';
+import { useRooms } from '@/composables/useRooms';
+export function HomeView() {
+  const auth = useAuth();
+  const games = useRooms(auth.user?.id);
+  return <main className="mx-auto max-w-[960px] py-10 md:py-16">
+    <h1 className="sr-only">Выберите режим игры</h1>
+    <div className="grid gap-5 md:grid-cols-2">
+      <NavLink href="/training" className="group relative overflow-hidden rounded-3xl border border-border bg-white/55 p-7 transition-transform hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-primary md:p-8">
+        <div className="flex items-start justify-between"><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-muted text-primary"><GraduationCap size={26} /></span><ArrowUpRight className="opacity-40 transition-transform group-hover:-translate-y-1 group-hover:translate-x-1" /></div>
+        <h2 className="mt-9 text-2xl font-semibold">Тренировка</h2><p className="mt-3 max-w-xs text-sm leading-relaxed opacity-65">Играйте за обе стороны, изучайте карты и пробуйте новые комбинации.</p><span className="mt-7 inline-flex items-center gap-2 text-sm font-semibold text-primary">Открыть доску <span aria-hidden="true">→</span></span>
+      </NavLink>
+      <NavLink href="/friends" className="group relative overflow-hidden rounded-3xl border border-[#243c30] bg-[#243c30] p-7 text-[#f5f4ee] transition-transform hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:p-8">
+        <span aria-hidden="true" className="pointer-events-none absolute -right-4 bottom-1 rotate-12 text-[160px] leading-none text-white/5">♠</span>
+        <div className="relative flex items-start justify-between"><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10 text-[#d3c59a]"><Users size={26} /></span><ArrowUpRight className="opacity-50 transition-transform group-hover:-translate-y-1 group-hover:translate-x-1" /></div>
+        <h2 className="relative mt-9 text-2xl font-semibold">Сыграть с другом</h2><p className="relative mt-3 max-w-xs text-sm leading-relaxed opacity-70">Создайте игру, выберите сторону и пригласите друга по ссылке или ID.</p><span className="relative mt-7 inline-flex items-center gap-2 text-sm font-semibold text-[#d3c59a]">Создать или найти игру <span aria-hidden="true">→</span></span>
+      </NavLink>
+    </div>
+    {auth.user && <ActiveGames {...games} onRefresh={() => void games.refresh()} />}
+  </main>;
+}
