@@ -1,13 +1,17 @@
 use shakmaty::{CastlingMode, Chess, EnPassantMode, Position, fen::Fen, uci::UciMove};
 
 #[derive(Default)]
-pub struct Board(Chess);
+pub struct Board {
+    position: Chess,
+    past: Vec<Chess>,
+    future: Vec<Chess>,
+}
 impl Board {
     pub fn fen(&self) -> String {
-        Fen::from_position(&self.0, EnPassantMode::Legal).to_string()
+        Fen::from_position(&self.position, EnPassantMode::Legal).to_string()
     }
     pub fn legal_moves(&self) -> Vec<String> {
-        self.0
+        self.position
             .legal_moves()
             .iter()
             .map(|m| UciMove::from_move(*m, CastlingMode::Standard).to_string())
@@ -16,22 +20,99 @@ impl Board {
     pub fn play(&mut self, uci: &str) -> Result<(), String> {
         let uci: UciMove = uci.parse().map_err(|_| "Некорректный UCI".to_string())?;
         let m = uci
-            .to_move(&self.0)
+            .to_move(&self.position)
             .map_err(|_| "Нелегальный ход".to_string())?;
-        self.0.play_unchecked(m);
+        self.past.push(self.position.clone());
+        self.future.clear();
+        self.position.play_unchecked(m);
         Ok(())
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.past.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.future.is_empty()
+    }
+    pub fn undo(&mut self) {
+        if let Some(position) = self.past.pop() {
+            self.future
+                .push(std::mem::replace(&mut self.position, position));
+        }
+    }
+    pub fn redo(&mut self) {
+        if let Some(position) = self.future.pop() {
+            self.past
+                .push(std::mem::replace(&mut self.position, position));
+        }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     fn board_from_fen(fen: &str) -> Board {
-        Board(
-            fen.parse::<Fen>()
+        Board {
+            position: fen
+                .parse::<Fen>()
                 .unwrap()
                 .into_position(CastlingMode::Standard)
                 .unwrap(),
-        )
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn history_boundaries_branching_and_reset() {
+        let mut board = Board::default();
+        let initial = board.fen();
+        board.undo();
+        board.redo();
+        assert_eq!(board.fen(), initial);
+        assert!(!board.can_undo() && !board.can_redo());
+        board.play("e2e4").unwrap();
+        let after_white = board.fen();
+        board.play("e7e5").unwrap();
+        let after_black = board.fen();
+        board.undo();
+        assert_eq!(board.fen(), after_white);
+        assert!(board.can_undo() && board.can_redo());
+        assert!(board.play("e2e5").is_err());
+        assert!(board.can_redo());
+        board.undo();
+        assert_eq!(board.fen(), initial);
+        assert!(!board.can_undo());
+        board.redo();
+        board.redo();
+        assert_eq!(board.fen(), after_black);
+        assert!(!board.can_redo());
+        board.undo();
+        board.play("c7c5").unwrap();
+        assert!(!board.can_redo());
+        let branch = board.fen();
+        board.redo();
+        assert_eq!(board.fen(), branch);
+        board = Board::default();
+        assert_eq!(board.fen(), initial);
+        assert!(!board.can_undo() && !board.can_redo());
+    }
+    #[test]
+    fn history_restores_special_moves_and_legal_moves() {
+        for (fen, uci) in [
+            ("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", "e1g1"),
+            ("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6"),
+            ("4k3/P7/8/8/8/8/8/4K3 w - - 0 1", "a7a8q"),
+        ] {
+            let mut board = board_from_fen(fen);
+            let initial = board.fen();
+            let initial_moves = board.legal_moves();
+            board.play(uci).unwrap();
+            let next = board.fen();
+            let next_moves = board.legal_moves();
+            board.undo();
+            assert_eq!(board.fen(), initial);
+            assert_eq!(board.legal_moves(), initial_moves);
+            board.redo();
+            assert_eq!(board.fen(), next);
+            assert_eq!(board.legal_moves(), next_moves);
+        }
     }
     #[test]
     fn legal_moves_follow_turn_and_are_playable() {

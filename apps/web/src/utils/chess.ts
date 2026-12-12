@@ -1,0 +1,22 @@
+import type { CSSProperties } from 'react';
+
+export function findLegalMove(legalMoves: string[], source: string, target: string) {
+  const candidates = legalMoves.filter(uci => uci.slice(0, 4) === source + target);
+  // Pawns promote to a queen by default.
+  return candidates.find(uci => uci.endsWith('q')) ?? candidates[0];
+}
+
+export function getSquareStyles(selectedSquare: string | null, legalMoves: string[]) {
+  const squareStyles: Record<string, CSSProperties> = {};
+  if (selectedSquare) {
+    squareStyles[selectedSquare] = { backgroundColor: '#c4ca77' };
+    for (const uci of legalMoves.filter(uci => uci.startsWith(selectedSquare))) {
+      squareStyles[uci.slice(2, 4)] = {
+        backgroundImage: 'radial-gradient(circle, rgba(24, 43, 35, 0.4) 0%, rgba(24, 43, 35, 0.4) 24%, transparent 26%)',
+        boxShadow: 'inset 0 0 0 4px rgba(24, 43, 35, 0.22)',
+      };
+    }
+  }
+
+  return squareStyles;
+}

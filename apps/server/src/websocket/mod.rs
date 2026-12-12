@@ -59,6 +59,16 @@ async fn session(mut socket: WebSocket, state: AppState) {
                     position_message(&board)
                 }
                 Ok(ClientMessage::Ping) => ServerMessage::Pong,
+                Ok(ClientMessage::Undo) => {
+                    let mut board = state.games.games.get_mut(&id).unwrap();
+                    board.undo();
+                    position_message(&board)
+                }
+                Ok(ClientMessage::Redo) => {
+                    let mut board = state.games.games.get_mut(&id).unwrap();
+                    board.redo();
+                    position_message(&board)
+                }
                 Err(_) => ServerMessage::Error {
                     message: "Неизвестный формат сообщения".into(),
                 },
@@ -76,6 +86,8 @@ fn position_message(board: &chess_core::Board) -> ServerMessage {
     ServerMessage::Position {
         fen: board.fen(),
         legal_moves: board.legal_moves(),
+        can_undo: board.can_undo(),
+        can_redo: board.can_redo(),
     }
 }
 async fn send(socket: &mut WebSocket, message: ServerMessage) -> Result<(), axum::Error> {

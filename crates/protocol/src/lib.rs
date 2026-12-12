@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 pub enum ClientMessage {
     Move { uci: String },
     Reset,
+    Undo,
+    Redo,
     Ping,
 }
 #[derive(Serialize)]
@@ -12,6 +14,8 @@ pub enum ServerMessage {
     Position {
         fen: String,
         legal_moves: Vec<String>,
+        can_undo: bool,
+        can_redo: bool,
     },
     Error {
         message: String,
