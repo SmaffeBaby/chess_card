@@ -81,7 +81,7 @@ def init():
     if backup.exists():
         backup.unlink()
     update_env(envfile, {
-        'COMPOSE_FILE': 'docker-compose.yml:docker-compose.local.yml:../auth.compose.yml',
+        'COMPOSE_FILE': 'docker-compose.yml:docker-compose.local.yml:../auth.compose.yml:../storage.compose.yml',
         'SITE_URL': 'https://localhost:3443',
         'API_EXTERNAL_URL': 'https://localhost:8443',
         'SUPABASE_PUBLIC_URL': 'https://localhost:8443',

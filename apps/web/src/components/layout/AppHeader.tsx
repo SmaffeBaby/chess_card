@@ -1,3 +1,4 @@
+import { AccountMenu } from '@/components/social/AccountMenu';
 import { NavLink } from '@/components/ui/NavLink';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -17,7 +18,7 @@ export function AppHeader() {
   return <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-6">
     <NavLink href="/" className="flex items-center gap-3 text-xl font-semibold"><img src="/favicon.svg" alt="" width={34} height={34} className="shrink-0" /> Chess-Card</NavLink>
     <div className="flex flex-wrap items-center gap-2">
-      {auth.user ? <><span className="max-w-40 truncate text-sm" title={displayName || 'Игрок'}>{displayName || 'Игрок'}</span><Button variant="outline" size="sm" onClick={() => void auth.signOut()}>Выйти</Button></> : <>
+      {auth.user ? <AccountMenu key={auth.user.id} id={auth.user.id} name={displayName || 'Игрок'} signOut={() => void auth.signOut()} /> : <>
         <Button variant="outline" size="sm" disabled={!auth.ready || !auth.configured} onClick={() => setMode('login')}>Войти</Button>
         <Button size="sm" disabled={!auth.ready || !auth.configured} onClick={() => setMode('register')}>Регистрация</Button>
       </>}

@@ -1,9 +1,13 @@
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { UserDirectory } from '@/components/social/UserDirectory';
 import { ArrowUpRight, GraduationCap, Users } from 'lucide-react';
 import { NavLink } from '@/components/ui/NavLink';
 import { ActiveGames } from '@/components/rooms/ActiveGames';
 import { useAuth } from '@/composables/useAuth';
 import { useRooms } from '@/composables/useRooms';
 export function HomeView() {
+  const [panel, setPanel] = useState<'games' | 'users'>('games');
   const auth = useAuth();
   const games = useRooms(auth.user?.id);
   return <main className="mx-auto max-w-[960px] py-10 md:py-16">
@@ -19,6 +23,12 @@ export function HomeView() {
         <h2 className="relative mt-9 text-2xl font-semibold">Сыграть с другом</h2><p className="relative mt-3 max-w-xs text-sm leading-relaxed opacity-70">Создайте игру, выберите сторону и пригласите друга по ссылке или ID.</p><span className="relative mt-7 inline-flex items-center gap-2 text-sm font-semibold text-[#d3c59a]">Создать или найти игру <span aria-hidden="true">→</span></span>
       </NavLink>
     </div>
-    {auth.user && <ActiveGames {...games} onRefresh={() => void games.refresh()} />}
+    {auth.user && <section aria-label="Игры и пользователи" className="mt-8 rounded-2xl border border-border bg-white/40 p-5 md:p-6">
+      <div role="group" aria-label="Разделы" className="mb-5 flex flex-wrap gap-2 border-b border-border pb-4">
+        <Button size="sm" variant={panel === 'games' ? 'default' : 'outline'} aria-pressed={panel === 'games'} onClick={() => setPanel('games')}>Активные игры</Button>
+        <Button size="sm" variant={panel === 'users' ? 'default' : 'outline'} aria-pressed={panel === 'users'} onClick={() => setPanel('users')}>Пользователи</Button>
+      </div>
+      {panel === 'games' ? <ActiveGames {...games} embedded onRefresh={() => void games.refresh()} /> : <UserDirectory key={auth.user.id} userId={auth.user.id} />}
+    </section>}
   </main>;
 }

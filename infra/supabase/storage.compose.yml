@@ -1,0 +1,10 @@
+# A Docker volume supports the extended attributes required by the Storage file backend.
+services:
+  storage:
+    volumes:
+      - storage_data:/var/lib/storage
+  imgproxy:
+    volumes:
+      - storage_data:/var/lib/storage:ro
+volumes:
+  storage_data:
