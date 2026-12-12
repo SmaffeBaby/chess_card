@@ -31,11 +31,8 @@ pub async fn upgrade(
 }
 async fn session(mut socket: WebSocket, state: AppState) {
     let id = state.games.create();
-    let initial = state.games.games.get(&id).unwrap().fen();
-    if send(&mut socket, ServerMessage::Position { fen: initial })
-        .await
-        .is_err()
-    {
+    let initial = position_message(&state.games.games.get(&id).unwrap());
+    if send(&mut socket, initial).await.is_err() {
         state.games.games.remove(&id);
         return;
     }
@@ -52,14 +49,14 @@ async fn session(mut socket: WebSocket, state: AppState) {
                 Ok(ClientMessage::Move { uci }) => {
                     let mut board = state.games.games.get_mut(&id).unwrap();
                     match board.play(&uci) {
-                        Ok(()) => ServerMessage::Position { fen: board.fen() },
+                        Ok(()) => position_message(&board),
                         Err(message) => ServerMessage::Error { message },
                     }
                 }
                 Ok(ClientMessage::Reset) => {
                     let mut board = state.games.games.get_mut(&id).unwrap();
                     *board = Default::default();
-                    ServerMessage::Position { fen: board.fen() }
+                    position_message(&board)
                 }
                 Ok(ClientMessage::Ping) => ServerMessage::Pong,
                 Err(_) => ServerMessage::Error {
@@ -74,6 +71,12 @@ async fn session(mut socket: WebSocket, state: AppState) {
         }
     }
     state.games.games.remove(&id);
+}
+fn position_message(board: &chess_core::Board) -> ServerMessage {
+    ServerMessage::Position {
+        fen: board.fen(),
+        legal_moves: board.legal_moves(),
+    }
 }
 async fn send(socket: &mut WebSocket, message: ServerMessage) -> Result<(), axum::Error> {
     socket
