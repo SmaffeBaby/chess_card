@@ -1,5 +1,6 @@
+import { Skull, Sword } from 'lucide-react';
 import { Chessboard } from 'react-chessboard';
-import { getSquareStyles } from '@/utils/chess';
+import { findLegalMove, getSquareStyles } from '@/utils/chess';
 
 interface TrainingChessboardProps {
   fen: string;
@@ -7,13 +8,16 @@ interface TrainingChessboardProps {
   pending: boolean;
   legalMoves: string[];
   selectedSquare: string | null;
+  dangerMoves: string[];
+  captureMoves: string[];
+  checkedKing: string | null;
   onSelectSquare: (square: string) => void;
   onSelectionChange: (square: string | null) => void;
   onMove: (source: string, target: string) => boolean;
 }
 
-export function TrainingChessboard({ fen, connected, pending, legalMoves, selectedSquare, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
-  const squareStyles = getSquareStyles(selectedSquare, legalMoves);
+export function TrainingChessboard({ fen, connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
+  const squareStyles = getSquareStyles(selectedSquare, legalMoves, dangerMoves, checkedKing, captureMoves);
   return <div className="overflow-hidden rounded-xl border-8 border-[#243c30] shadow-xl">
     <Chessboard options={{
       position: fen,
@@ -22,6 +26,21 @@ export function TrainingChessboard({ fen, connected, pending, legalMoves, select
       darkSquareStyle: { backgroundColor: '#78947c' },
       lightSquareStyle: { backgroundColor: '#e9e9d8' },
       squareStyles,
+      squareRenderer: ({ square, children }) => {
+        const uci = selectedSquare ? findLegalMove(legalMoves, selectedSquare, square) : undefined;
+        const dangerous = !!uci && dangerMoves.includes(uci);
+        const capture = !!uci && captureMoves.includes(uci);
+        return <div className="relative h-full w-full" style={squareStyles[square]}>
+          {children}
+          {(dangerous || capture) && <span role="img" aria-label={capture ? (dangerous ? 'Взятие: после хода фигура под боем' : 'Можно съесть фигуру') : 'После хода фигура под боем'} title={capture ? (dangerous ? 'Можно съесть фигуру, но после хода ваша фигура окажется под боем' : 'Можно съесть фигуру') : 'После хода фигура окажется под боем'} className={`pointer-events-none absolute inset-0 z-10 m-auto flex h-[45%] w-[45%] items-center justify-center rounded-full bg-[#fff4e8]/95 ${capture ? 'text-primary' : 'text-[#a32626]'}`}>
+            {capture ? <Sword aria-hidden="true" className="h-[85%] w-[85%]" strokeWidth={2.5} /> : <Skull aria-hidden="true" className="h-[85%] w-[85%]" strokeWidth={2.5} />}
+          </span>}
+          {capture && dangerous && <span aria-hidden="true" className="pointer-events-none absolute right-0.5 top-0.5 z-20 flex h-[28%] w-[28%] items-center justify-center rounded-full bg-[#fff4e8] text-[#a32626]">
+            <Skull className="h-[90%] w-[90%]" strokeWidth={2.5} />
+          </span>}
+
+        </div>;
+      },
       onSquareClick: ({ square }) => onSelectSquare(square),
       onPieceDrag: ({ square }) => onSelectionChange(square),
       onPieceDragCancel: () => onSelectionChange(null),

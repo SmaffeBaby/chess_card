@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { CardCollectionDialog } from '@/components/cards/CardCollectionDialog';
 import { Button } from '@/components/ui/button';
 import { PlayingCard } from '@/components/cards/PlayingCard';
 import { PIECE_NAMES, PIECE_SYMBOLS } from '@/constants/cards';
@@ -11,24 +13,27 @@ interface CardPanelProps {
 }
 
 export function CardPanel({ position: p, disabled, onDraw, onRestore }: CardPanelProps) {
+  const [collection, setCollection] = useState<'deck' | 'discard' | null>(null);
   const faceCard = p.active_card && ['J', 'Q', 'K'].includes(p.active_card.rank);
   return <aside aria-label="Игральные карты" className="space-y-5 rounded-2xl border border-border bg-white/40 p-5">
     <div>
       <h2 className="text-lg font-semibold">Карта хода</h2>
-      <p className="mt-1 text-sm opacity-70">{p.outcome ? 'Партия завершена' : p.in_check ? 'Шах — защитите короля' : p.can_draw ? 'Начните ход с колоды' : `Осталось ходов: ${p.moves_remaining}`}</p>
+      <p className="mt-1 text-sm opacity-70">{p.outcome ? p.outcome : p.in_check ? 'Шах — защитите короля' : p.can_draw ? 'Начните ход с колоды' : `Осталось ходов: ${p.moves_remaining}`}</p>
     </div>
-    <div className="flex items-center justify-center gap-6">
-      {p.active_card ? <PlayingCard card={p.active_card} /> : <button
-        type="button" aria-label="Вытянуть карту из колоды" disabled={disabled || !p.can_draw}
-        onClick={onDraw}
-        className="flex h-40 w-28 shrink-0 items-center justify-center rounded-xl border-4 border-white bg-[#243c30] text-5xl text-[#e9e9d8] shadow-sm outline outline-1 outline-border transition-transform enabled:hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
-      ><span aria-hidden="true">♠</span></button>}
-      <div className="space-y-3 text-center">
-        <p className="text-xs opacity-70">Бита · {p.discard_count}</p>
-        {p.last_discard ? <PlayingCard card={p.last_discard} small /> : <div className="flex h-20 w-14 items-center justify-center rounded-xl border border-dashed border-border text-sm opacity-50">—</div>}
-      </div>
+    {p.active_card && <div className="flex justify-center"><PlayingCard card={p.active_card} /></div>}
+    <div className="flex items-start justify-center gap-8">
+      <button type="button" aria-label="Посмотреть карты в колоде" onClick={() => setCollection('deck')} className="group flex flex-col items-center gap-2 rounded-lg p-1 focus-visible:outline-2 focus-visible:outline-primary">
+        <span className="text-xs">Колода · {p.deck_remaining}</span>
+        <span aria-hidden="true" className="flex h-20 w-14 items-center justify-center rounded-xl border-4 border-white bg-[#243c30] text-3xl text-[#e9e9d8] shadow-sm outline outline-1 outline-border transition-transform group-hover:-translate-y-1">♠</span>
+      </button>
+      <button type="button" aria-label="Посмотреть биту" onClick={() => setCollection('discard')} className="group flex flex-col items-center gap-2 rounded-lg p-1 focus-visible:outline-2 focus-visible:outline-primary">
+        <span className="text-xs">Бита · {p.discard_count}</span>
+        <span className="transition-transform group-hover:-translate-y-1">
+          {p.last_discard ? <PlayingCard card={p.last_discard} small /> : <span aria-hidden="true" className="flex h-20 w-14 items-center justify-center rounded-xl border border-dashed border-border text-sm opacity-50">—</span>}
+        </span>
+      </button>
     </div>
-    <p className="text-center text-xs opacity-60">В колоде: {p.deck_remaining} · Всего: 28{p.shuffle_count > 0 ? ` · Перемешиваний: ${p.shuffle_count}` : ''}</p>
+    {p.shuffle_count > 0 && <p className="text-center text-xs opacity-60">Перемешиваний: {p.shuffle_count}</p>}
     {p.can_draw && <Button className="w-full" disabled={disabled} onClick={onDraw}>Вытянуть карту</Button>}
     {p.active_card && <div className="rounded-xl bg-muted p-3 text-sm">
       {faceCard ? 'Сделайте один ход или восстановите потерянную фигуру.' : `Сделайте ход фигурами. Осталось действий: ${p.moves_remaining}.`}
@@ -52,5 +57,6 @@ export function CardPanel({ position: p, disabled, onDraw, onRestore }: CardPane
         <li>Разыгранные карты уходят в биту. Когда колода опустеет, бита перемешается.</li>
       </ul>
     </details>
+    {collection && <CardCollectionDialog mode={collection} remainingCards={p.remaining_cards} activeCard={p.active_card} discardedCards={p.discarded_cards} onClose={() => setCollection(null)} />}
   </aside>;
 }

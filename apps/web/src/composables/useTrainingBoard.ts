@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { connectTrainingBoard } from '@/api/training';
 import type { TrainingConnection } from '@/api/training';
-import { CONNECTION_ERROR, INITIAL_FEN, MOVE_HINT } from '@/constants/chess';
+import { CONNECTION_ERROR, INITIAL_FEN } from '@/constants/chess';
 import type { CheckConfirmation, TrainingCommand, TrainingPosition } from '@/types/training';
 import { findLegalMove } from '@/utils/chess';
 
@@ -9,7 +9,7 @@ const initialPosition: TrainingPosition = {
   type: 'position', fen: INITIAL_FEN, legal_moves: [], can_undo: false, can_redo: false,
   active_card: null, moves_remaining: 0, deck_remaining: 28, discard_count: 0,
   last_discard: null, shuffle_count: 0, can_draw: true, in_check: false,
-  restore_options: [], outcome: null,
+  restore_options: [], outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], captured_pieces: [], capture_moves: [],
 };
 
 export function useTrainingBoard() {
@@ -79,14 +79,11 @@ export function useTrainingBoard() {
     }
   }
 
-  const message = error ?? position.outcome ?? (position.can_draw
-    ? (position.in_check ? 'Шах! Вытяните карту и защитите короля.' : 'Вытяните карту, чтобы начать ход.')
-    : position.legal_moves.length ? MOVE_HINT : 'Выберите фигуру для восстановления, чтобы защитить короля.');
 
   return {
     position, fen: position.fen, legalMoves: position.legal_moves,
     canUndo: position.can_undo, canRedo: position.can_redo,
-    selectedSquare, connected, pending: pending || !!confirmation, message, confirmation,
+    selectedSquare, connected, pending: pending || !!confirmation, error, confirmation,
     move, selectSquare, setSelectedSquare, confirmMove,
     cancelMove: () => setConfirmation(null),
     drawCard: () => send({ type: 'draw_card' }),

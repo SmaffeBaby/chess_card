@@ -1,6 +1,8 @@
 export type CardRank = '2' | '3' | '4' | 'J' | 'Q' | 'K' | 'A';
 export type CardSuit = 'hearts' | 'diamonds' | 'clubs' | 'spades';
 export type PlayingCard = { rank: CardRank; suit: CardSuit };
+export type PlayerColor = 'white' | 'black';
+export type DiscardedCard = { card: PlayingCard; player: PlayerColor };
 export type RestoreOption = { role: string; square: string; piece: string };
 
 export type TrainingCommand =
@@ -24,6 +26,12 @@ export type TrainingPosition = {
   in_check: boolean;
   restore_options: RestoreOption[];
   outcome: string | null;
+  danger_moves: string[];
+  checked_king: string | null;
+  remaining_cards: PlayingCard[];
+  discarded_cards: DiscardedCard[];
+  captured_pieces: string[];
+  capture_moves: string[];
 };
 
 export type CheckConfirmation = { type: 'check_confirmation'; uci: string; forfeited_moves: number };
