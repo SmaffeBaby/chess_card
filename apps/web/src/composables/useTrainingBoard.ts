@@ -9,11 +9,12 @@ const initialPosition: TrainingPosition = {
   type: 'position', fen: INITIAL_FEN, legal_moves: [], can_undo: false, can_redo: false,
   active_card: null, moves_remaining: 0, deck_remaining: 28, discard_count: 0,
   last_discard: null, shuffle_count: 0, can_draw: true, in_check: false,
-  restore_options: [], outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], captured_pieces: [], capture_moves: [],
+  restore_options: [], outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], captured_pieces: [], capture_moves: [], history: [], history_index: 0, history_length: 0,
 };
 
 export function useTrainingBoard() {
   const [position, setPosition] = useState(initialPosition);
+  const [reviewing, setReviewing] = useState(false);
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [pending, setPending] = useState(false);
@@ -63,12 +64,12 @@ export function useTrainingBoard() {
     return true;
   }
   function move(source: string, target: string) {
-    if (confirmation) return false;
+    if (confirmation || reviewing) return false;
     const uci = findLegalMove(position.legal_moves, source, target);
     return uci ? send({ type: 'move', uci }) : false;
   }
   function selectSquare(square: string) {
-    if (!connected || awaitingPosition.current || confirmation) return;
+    if (!connected || awaitingPosition.current || confirmation || reviewing) return;
     if (selectedSquare === square) { setSelectedSquare(null); return; }
     if (selectedSquare && move(selectedSquare, square)) return;
     setSelectedSquare(position.legal_moves.some(uci => uci.startsWith(square)) ? square : null);
@@ -79,8 +80,16 @@ export function useTrainingBoard() {
     }
   }
 
+  function seek(index: number) {
+    if (send({ type: 'seek', index })) setReviewing(index !== position.history_length);
+  }
+  function returnToLatest() {
+    if (send({ type: 'seek', index: position.history_length })) setReviewing(false);
+  }
+
 
   return {
+    reviewing, seek, returnToLatest,
     position, fen: position.fen, legalMoves: position.legal_moves,
     canUndo: position.can_undo, canRedo: position.can_redo,
     selectedSquare, connected, pending: pending || !!confirmation, error, confirmation,
@@ -90,6 +99,6 @@ export function useTrainingBoard() {
     restore: (role: string, square: string) => send({ type: 'restore', role, square }),
     undo: () => send({ type: 'undo' }),
     redo: () => send({ type: 'redo' }),
-    reset: () => send({ type: 'reset' }),
+    reset: () => { if (send({ type: 'reset' })) setReviewing(false); },
   };
 }

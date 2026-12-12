@@ -15,6 +15,9 @@ pub enum ClientMessage {
     Reset,
     Undo,
     Redo,
+    Seek {
+        index: usize,
+    },
     Ping,
 }
 #[derive(Serialize)]

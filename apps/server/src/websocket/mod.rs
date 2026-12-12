@@ -77,6 +77,13 @@ async fn session(mut socket: WebSocket, state: AppState) {
                     position_message(&board)
                 }
                 Ok(ClientMessage::Ping) => ServerMessage::Pong,
+                Ok(ClientMessage::Seek { index }) => {
+                    let mut board = state.games.games.get_mut(&id).unwrap();
+                    match board.seek(index) {
+                        Ok(()) => position_message(&board),
+                        Err(message) => ServerMessage::Error { message },
+                    }
+                }
                 Ok(ClientMessage::Undo) => {
                     let mut board = state.games.games.get_mut(&id).unwrap();
                     board.undo();

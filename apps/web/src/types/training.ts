@@ -5,8 +5,20 @@ export type PlayerColor = 'white' | 'black';
 export type DiscardedCard = { card: PlayingCard; player: PlayerColor };
 export type RestoreOption = { role: string; square: string; piece: string };
 
+export type HistoryEntry = {
+  index: number;
+  player: PlayerColor;
+  card: PlayingCard;
+  kind: 'draw' | 'move' | 'restore';
+  label: string;
+  from: string | null;
+  to: string | null;
+  forfeited_moves: number;
+};
+
 export type TrainingCommand =
   | { type: 'move'; uci: string; confirm_check?: boolean }
+  | { type: 'seek'; index: number }
   | { type: 'restore'; role: string; square: string }
   | { type: 'draw_card' | 'undo' | 'redo' | 'reset' | 'ping' };
 
@@ -32,6 +44,9 @@ export type TrainingPosition = {
   discarded_cards: DiscardedCard[];
   captured_pieces: string[];
   capture_moves: string[];
+  history: HistoryEntry[];
+  history_index: number;
+  history_length: number;
 };
 
 export type CheckConfirmation = { type: 'check_confirmation'; uci: string; forfeited_moves: number };

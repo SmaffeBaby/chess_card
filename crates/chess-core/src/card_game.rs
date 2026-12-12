@@ -15,6 +15,7 @@ struct State {
     outcome: Option<String>,
     active_owner: Option<Color>,
     discarded: Vec<DiscardedCard>,
+    event: Option<HistoryAction>,
 }
 
 impl Default for State {
@@ -28,6 +29,7 @@ impl Default for State {
             outcome: None,
             active_owner: None,
             discarded: Vec::new(),
+            event: None,
         }
     }
 }
@@ -52,6 +54,24 @@ pub struct DiscardedCard {
     pub player: String,
 }
 
+#[derive(Serialize, Clone)]
+pub struct HistoryAction {
+    pub player: String,
+    pub card: Card,
+    pub kind: String,
+    pub label: String,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub forfeited_moves: u8,
+}
+
+#[derive(Serialize)]
+pub struct HistoryEntry {
+    pub index: usize,
+    #[serde(flatten)]
+    pub action: HistoryAction,
+}
+
 #[derive(Serialize)]
 pub struct GameView {
     pub fen: String,
@@ -74,6 +94,9 @@ pub struct GameView {
     pub discarded_cards: Vec<DiscardedCard>,
     pub captured_pieces: Vec<String>,
     pub capture_moves: Vec<String>,
+    pub history: Vec<HistoryEntry>,
+    pub history_index: usize,
+    pub history_length: usize,
 }
 
 fn from_setup(setup: shakmaty::Setup) -> Result<Chess, String> {
@@ -111,6 +134,21 @@ impl CardGame {
     pub fn view(&self) -> GameView {
         let s = &self.state;
         GameView {
+            history: self
+                .past
+                .iter()
+                .chain(std::iter::once(&self.state))
+                .chain(self.future.iter().rev())
+                .enumerate()
+                .filter_map(|(index, state)| {
+                    state
+                        .event
+                        .clone()
+                        .map(|action| HistoryEntry { index, action })
+                })
+                .collect(),
+            history_index: self.past.len(),
+            history_length: self.past.len() + self.future.len(),
             capture_moves: if s.active.is_some() && s.outcome.is_none() {
                 s.position
                     .legal_moves()
@@ -217,6 +255,15 @@ impl CardGame {
         self.state.remaining = card.rank.moves();
         self.state.active = Some(card);
         self.state.active_owner = Some(self.state.position.turn());
+        self.state.event = Some(HistoryAction {
+            player: player_name(self.state.position.turn()).into(),
+            card,
+            kind: "draw".into(),
+            label: "Вытянута карта".into(),
+            from: None,
+            to: None,
+            forfeited_moves: 0,
+        });
         // A face card may still save a checked king by restoring a blocking piece.
         if self.state.position.legal_moves().is_empty() && self.restore_options().is_empty() {
             self.state.outcome = Some(
@@ -252,6 +299,30 @@ impl CardGame {
             return Ok(Some(self.state.remaining - 1));
         }
         let remaining = self.state.remaining - 1;
+        let uci_text = uci.to_string();
+        let event = HistoryAction {
+            player: player_name(self.state.position.turn()).into(),
+            card: self.state.active.unwrap(),
+            kind: "move".into(),
+            label: format!(
+                "{} {} {} {}{}{}",
+                if m.is_castle() {
+                    "Рокировка"
+                } else {
+                    role_name(m.role())
+                },
+                &uci_text[..2],
+                if m.is_capture() { "×" } else { "→" },
+                &uci_text[2..4],
+                m.promotion()
+                    .map(|role| format!(" = {}", role_name(role)))
+                    .unwrap_or_default(),
+                if checking { " · Шах" } else { "" }
+            ),
+            from: Some(uci_text[..2].into()),
+            to: Some(uci_text[2..4].into()),
+            forfeited_moves: if checking { remaining } else { 0 },
+        };
         let mut keep_turn = false;
         if remaining > 0 && !checking {
             let mut setup = next.to_setup(EnPassantMode::Always);
@@ -263,6 +334,7 @@ impl CardGame {
             }
         }
         self.checkpoint();
+        self.state.event = Some(event);
         if let Some(role) = m.capture() {
             self.state.captured.push(Piece {
                 color: self.state.position.turn().other(),
@@ -347,6 +419,15 @@ impl CardGame {
             .map_err(|_| "Неизвестная клетка".to_string())?;
         let next = self.restored_position(role, square)?;
         self.checkpoint();
+        self.state.event = Some(HistoryAction {
+            player: player_name(self.state.position.turn()).into(),
+            card: self.state.active.unwrap(),
+            kind: "restore".into(),
+            label: format!("Восстановление: {} → {}", role_name(role), square),
+            from: None,
+            to: Some(square.to_string()),
+            forfeited_moves: 0,
+        });
         let piece = Piece {
             role,
             color: self.state.position.turn(),
@@ -371,6 +452,37 @@ impl CardGame {
         if let Some(state) = self.future.pop() {
             self.past.push(std::mem::replace(&mut self.state, state));
         }
+    }
+    pub fn seek(&mut self, index: usize) -> Result<(), String> {
+        if index > self.past.len() + self.future.len() {
+            return Err("Такого шага в истории нет".into());
+        }
+        while self.past.len() > index {
+            self.undo();
+        }
+        while self.past.len() < index {
+            self.redo();
+        }
+        Ok(())
+    }
+}
+
+fn player_name(color: Color) -> &'static str {
+    if color == Color::White {
+        "white"
+    } else {
+        "black"
+    }
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Pawn => "Пешка",
+        Role::Knight => "Конь",
+        Role::Bishop => "Слон",
+        Role::Rook => "Ладья",
+        Role::Queen => "Ферзь",
+        Role::King => "Король",
     }
 }
 
@@ -655,6 +767,81 @@ mod tests {
         assert_eq!(game.view().remaining_cards.len(), 27);
         game.undo();
         assert_eq!(game.view().discarded_cards.len(), 2);
+    }
+    #[test]
+    fn timeline_keeps_future_events_when_seeking_and_replaces_them_when_branching() {
+        let mut game = CardGame::default();
+        force_card(&mut game, Rank::A);
+        game.draw_card().unwrap();
+        let first_card = game.state.active;
+        game.play("e2e4", false).unwrap();
+        force_card(&mut game, Rank::A);
+        game.draw_card().unwrap();
+        game.play("e7e5", false).unwrap();
+        let final_fen = game.view().fen;
+        let view = game.view();
+        assert_eq!(view.history_index, 4);
+        assert_eq!(view.history_length, 4);
+        assert_eq!(
+            view.history.iter().map(|e| e.index).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4]
+        );
+        assert_eq!(view.history[0].action.player, "white");
+        assert_eq!(view.history[2].action.player, "black");
+        assert_eq!(view.history[1].action.from.as_deref(), Some("e2"));
+        assert_eq!(view.history[1].action.to.as_deref(), Some("e4"));
+        game.seek(1).unwrap();
+        assert_eq!(game.view().history.len(), 4);
+        assert_eq!(game.view().history_index, 1);
+        assert_eq!(game.state.active, first_card);
+        assert!(game.view().legal_moves.contains(&"e2e4".into()));
+        game.seek(0).unwrap();
+        assert_eq!(game.view().deck_remaining, 28);
+        assert!(game.view().can_draw);
+        game.seek(4).unwrap();
+        assert_eq!(game.view().fen, final_fen);
+        assert_eq!(game.view().discard_count, 2);
+        assert!(game.seek(usize::MAX).is_err());
+        assert_eq!(game.view().history_index, 4);
+        game.seek(2).unwrap();
+        game.draw_card().unwrap();
+        game.play("c7c5", false).unwrap();
+        let view = game.view();
+        assert_eq!(view.history_length, 4);
+        assert!(
+            view.history
+                .iter()
+                .all(|e| e.action.from.as_deref() != Some("e7"))
+        );
+        assert_eq!(
+            view.history.last().unwrap().action.to.as_deref(),
+            Some("c5")
+        );
+    }
+    #[test]
+    fn timeline_restoration_and_check_confirmation_describe_only_committed_actions() {
+        let mut game = custom("4k3/8/8/8/8/8/8/4K3 w - - 0 1", Rank::J);
+        game.state.captured.push(Piece {
+            color: Color::White,
+            role: Role::Knight,
+        });
+        game.restore("n", "g1").unwrap();
+        let view = game.view();
+        assert_eq!(view.history[1].action.kind, "restore");
+        assert_eq!(view.history[1].action.card.rank, Rank::J);
+        assert_eq!(view.history[1].action.to.as_deref(), Some("g1"));
+        game.seek(1).unwrap();
+        assert_eq!(game.view().captured_pieces, vec!["wN"]);
+        game.seek(2).unwrap();
+        assert!(game.view().captured_pieces.is_empty());
+
+        let mut game = custom("4k3/8/8/8/8/8/8/4K2R w - - 0 1", Rank::Four);
+        assert_eq!(game.play("h1h8", false).unwrap(), Some(3));
+        assert_eq!(game.view().history.len(), 1);
+        game.play("h1h8", true).unwrap();
+        assert_eq!(game.view().history.len(), 2);
+        assert_eq!(game.view().history[1].action.forfeited_moves, 3);
+        assert!(game.view().history[1].action.label.contains("Шах"));
     }
     #[test]
     fn queen_restoration_and_card_restrictions() {

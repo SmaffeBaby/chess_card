@@ -6,8 +6,9 @@ export function findLegalMove(legalMoves: string[], source: string, target: stri
   return candidates.find(uci => uci.endsWith('q')) ?? candidates[0];
 }
 
-export function getSquareStyles(selectedSquare: string | null, legalMoves: string[], dangerMoves: string[] = [], checkedKing: string | null = null, captureMoves: string[] = []) {
+export function getSquareStyles(selectedSquare: string | null, legalMoves: string[], dangerMoves: string[] = [], checkedKing: string | null = null, captureMoves: string[] = [], highlightedSquares: string[] = []) {
   const squareStyles: Record<string, CSSProperties> = {};
+  for (const square of highlightedSquares) squareStyles[square] = { backgroundColor: '#c4ca77' };
   if (selectedSquare) {
     squareStyles[selectedSquare] = { backgroundColor: '#c4ca77' };
     for (const uci of legalMoves.filter(uci => uci.startsWith(selectedSquare))) {

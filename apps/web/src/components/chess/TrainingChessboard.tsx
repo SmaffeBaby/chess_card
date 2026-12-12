@@ -10,14 +10,15 @@ interface TrainingChessboardProps {
   selectedSquare: string | null;
   dangerMoves: string[];
   captureMoves: string[];
+  highlightedSquares: string[];
   checkedKing: string | null;
   onSelectSquare: (square: string) => void;
   onSelectionChange: (square: string | null) => void;
   onMove: (source: string, target: string) => boolean;
 }
 
-export function TrainingChessboard({ fen, connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
-  const squareStyles = getSquareStyles(selectedSquare, legalMoves, dangerMoves, checkedKing, captureMoves);
+export function TrainingChessboard({ fen, connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, highlightedSquares, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
+  const squareStyles = getSquareStyles(selectedSquare, legalMoves, dangerMoves, checkedKing, captureMoves, highlightedSquares);
   return <div className="overflow-hidden rounded-xl border-8 border-[#243c30] shadow-xl">
     <Chessboard options={{
       position: fen,
