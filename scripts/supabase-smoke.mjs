@@ -18,8 +18,8 @@ try {
   assert.equal(me.status, 200, 'Rust verifies Supabase JWT');
   assert.equal((await me.json()).sub, id);
   const headers = { apikey: env.SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${access_token}`, 'Content-Type': 'application/json' };
-  const profile = await fetch(`${base}/rest/v1/profiles`, { method: 'POST', headers, body: JSON.stringify({ id, display_name: 'Smoke test' }) });
-  assert.equal(profile.status, 201, 'own profile insert via RLS');
+  const profile = await fetch(`${base}/rest/v1/profiles?id=eq.${id}`, { method: 'PATCH', headers, body: JSON.stringify({ display_name: 'Smoke test' }) });
+  assert.equal(profile.status, 204, 'own profile update via RLS');
   const forbidden = await fetch(`${base}/rest/v1/profiles`, { method: 'POST', headers, body: JSON.stringify({ id: randomUUID(), display_name: 'Forbidden' }) });
   assert.equal(forbidden.status, 403, 'foreign profile blocked by RLS');
   assert.equal((await fetch('https://localhost:3443/api/ready')).status, 200, 'SQLx database readiness');

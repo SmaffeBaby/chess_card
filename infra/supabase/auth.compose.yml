@@ -1,0 +1,21 @@
+# Added to COMPOSE_FILE in the ignored runtime/.env. Paths are relative to runtime/.
+services:
+  auth:
+    environment:
+      GOTRUE_PASSWORD_MIN_LENGTH: 8
+      GOTRUE_MAILER_OTP_LENGTH: 6
+      GOTRUE_MAILER_OTP_EXP: 600
+      GOTRUE_SMTP_MAX_FREQUENCY: 60s
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: 30
+      GOTRUE_RATE_LIMIT_VERIFY: 20
+      GOTRUE_MAILER_SUBJECTS_CONFIRMATION: 'Код регистрации Chess-Card'
+      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://templates-server/confirmation.html
+    depends_on:
+      templates-server:
+        condition: service_started
+  templates-server:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    command: ['caddy', 'file-server', '-r', '/templates', '--listen', ':80']
+    volumes:
+      - ../../../supabase/templates:/templates:ro

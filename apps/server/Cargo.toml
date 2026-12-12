@@ -17,3 +17,4 @@ chess-core = { path = "../../crates/chess-core" }
 game-manager = { path = "../../crates/game-manager" }
 protocol = { path = "../../crates/protocol" }
 database = { path = "../../crates/database" }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }

@@ -1,6 +1,7 @@
 mod api;
 mod auth;
 mod matchmaking;
+mod registration_mail;
 mod websocket;
 use axum::{
     Router,
@@ -38,6 +39,7 @@ async fn main() {
             .unwrap(),
     };
     let static_dir = std::env::var("STATIC_DIR").unwrap_or_else(|_| "apps/web/dist".into());
+    registration_mail::start(state.db.clone());
     let app = Router::new()
         .route("/api/health", get(api::health))
         .route("/api/ready", get(api::ready))

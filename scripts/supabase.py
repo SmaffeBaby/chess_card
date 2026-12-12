@@ -81,7 +81,7 @@ def init():
     if backup.exists():
         backup.unlink()
     update_env(envfile, {
-        'COMPOSE_FILE': 'docker-compose.yml:docker-compose.local.yml',
+        'COMPOSE_FILE': 'docker-compose.yml:docker-compose.local.yml:../auth.compose.yml',
         'SITE_URL': 'https://localhost:3443',
         'API_EXTERNAL_URL': 'https://localhost:8443',
         'SUPABASE_PUBLIC_URL': 'https://localhost:8443',
@@ -135,19 +135,46 @@ def migrate():
         print(f'Применена {path.name}')
 
 
+def configure_mail():
+    from email.utils import parseaddr
+    values = read_env(ROOT / '.env')
+    required = ('SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM')
+    if any(not values.get(key) for key in required):
+        sys.exit('Заполните серверные SMTP_* в корневом .env')
+    sender_name, sender_email = parseaddr(values['SMTP_FROM'])
+    if not sender_email or '@' not in sender_email:
+        sys.exit('Некорректный SMTP_FROM')
+    if values.get('SMTP_SECURE', 'true') == 'true' and values['SMTP_PORT'] != '465':
+        sys.exit('Для implicit TLS в Supabase Auth используйте SMTP_PORT=465')
+    runtime_env = RUNTIME / '.env'
+    files = read_env(runtime_env).get('COMPOSE_FILE', 'docker-compose.yml:docker-compose.local.yml')
+    if '../auth.compose.yml' not in files.split(':'):
+        files += ':../auth.compose.yml'
+    update_env(runtime_env, {
+        **{key: values[key] for key in ('SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS')},
+        'SMTP_ADMIN_EMAIL': sender_email,
+        'SMTP_SENDER_NAME': sender_name or 'Chess-Card',
+        'ENABLE_EMAIL_SIGNUP': 'true', 'ENABLE_EMAIL_AUTOCONFIRM': 'false',
+        'DISABLE_SIGNUP': 'false', 'COMPOSE_FILE': files,
+    })
+    print('SMTP и подтверждение почты настроены. Секреты не выводятся.')
+
+
 if __name__ == '__main__':
     os.umask(0o077)
     action = sys.argv[1] if len(sys.argv) > 1 else 'help'
     if action == 'init':
         init()
-    elif action in ('up', 'down', 'migrate'):
+    elif action in ('up', 'down', 'migrate', 'configure-mail'):
         if not (RUNTIME / '.env').exists():
             sys.exit('Сначала выполните make supabase-init')
         if action == 'up':
             compose('up', '-d', '--quiet-pull', '--wait', '--wait-timeout', '300')
         elif action == 'down':
             compose('down')
+        elif action == 'configure-mail':
+            configure_mail()
         else:
             migrate()
     else:
-        sys.exit('Usage: python3 scripts/supabase.py init|up|down|migrate')
+        sys.exit('Usage: python3 scripts/supabase.py init|up|down|migrate|configure-mail')

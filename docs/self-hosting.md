@@ -35,3 +35,28 @@ docker run --env-file .env.production -p 127.0.0.1:3000:3000 chess-platform
 Поставьте production reverse proxy с публичным сертификатом перед `3000`, сохраняя исходный Host для WebSocket Origin-проверки. Dev Caddyfile направляет frontend на Vite и для production не подходит. Health endpoint — `/api/health`, проверка БД — `/api/ready`. Stockfish установлен в `/usr/games/stockfish`, запускающий его worker пока не написан.
 
 Перед выбором лицензии проекта учтите лицензии зависимостей: [Shakmaty](https://github.com/niklasf/shakmaty) и [Stockfish](https://github.com/official-stockfish/Stockfish) распространяются под GPL; условия нужно учитывать при распространении backend/контейнера.
+
+## Регистрация и почта
+
+Форма в шапке вызывает Supabase Auth `signUp`, затем `verifyOtp` с шестизначным кодом. Никнейм необязателен; без него профиль называется «Игрок». Пароль — от 8 символов. Подтверждение обязательно: аккаунт получает сессию после ввода кода. Код действует 600 секунд, повторная отправка разрешена через 60 секунд. Auth также ограничивает частоту запросов отправки и проверки.
+
+Серверные `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` и `REGISTRATION_NOTIFY_EMAIL` задаются только в корневом `.env`, без префикса `VITE_`. Для Mail.ru используется implicit TLS на 465 с проверкой сертификата. После изменения:
+
+```sh
+python3 scripts/supabase.py configure-mail
+python3 scripts/supabase.py migrate
+docker compose --project-name chess-supabase --project-directory infra/supabase/runtime up -d --no-deps templates-server auth
+docker compose up -d --no-deps --force-recreate server
+```
+
+Дополнение `infra/supabase/auth.compose.yml` подключается через `COMPOSE_FILE` в runtime `.env`. Оно настраивает код и приватный HTTP-сервис шаблонов; письмо находится в `supabase/templates/confirmation.html`. Конфигурация `supabase/config.toml` относится к отдельному CLI workflow.
+
+Миграция `202612120002_registration_notifications.sql` создаёт профиль и запись в закрытой очереди только при первом подтверждении почты. Получатель уведомления задаётся `REGISTRATION_NOTIFY_EMAIL`. Rust проверяет очередь каждые 10 секунд, отправляет никнейм, e-mail и время подтверждения. Пароли, коды и токены в уведомление не входят. При ошибке используется повторная отправка с увеличением задержки; очередь сохраняется при перезапуске сервера. Доставка SMTP имеет семантику «как минимум один раз»: при сбое после принятия письма SMTP-сервером возможен повтор с тем же Message-ID.
+
+Таблица `chess_private.registration_notifications` недоступна `anon` и `authenticated`. В ней `sent_at` означает принятие письма SMTP-сервером, а не прочтение или попадание во входящие. Статус можно проверить SQL-запросом без вывода адресов и содержимого писем:
+
+```sql
+select count(*) filter (where sent_at is null) as pending,
+       count(*) filter (where sent_at is not null) as sent
+from chess_private.registration_notifications;
+```
