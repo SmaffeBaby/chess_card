@@ -29,7 +29,7 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
   const [statsOpen, setStatsOpen] = useState(false);
   const preview = openingBook.preview;
   const cardMode = board.position.mode === '28card';
-  const stats = cardMode ? null : board.position.classic_stats;
+  const stats = board.position.classic_stats;
   const room = board.position.room ?? initialRoom;
   const requester = board.position.room?.takeback_requested_by;
   const requestedByMe = requester === room?.your_color;
@@ -94,7 +94,7 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
         </div>}
         {stats && !gameFinished && !preview && !board.reviewing && <details className="mt-3 rounded-xl border border-border bg-white/40 p-3 sm:p-4">
           <summary className="cursor-pointer text-sm font-medium text-primary"><Activity size={17} className="mr-1.5 inline align-text-bottom" /> График партии</summary>
-          <div className="mt-3"><MaterialGraph points={stats.material} /></div>
+          <div className="mt-3"><MaterialGraph points={stats.material} cardMode={cardMode} /></div>
         </details>}
         {cardMode && <RestorePieces options={board.position.restore_options} selectedRole={restoreRole}
           disabled={!board.connected || locked} onSelect={board.selectRestoreRole} />}
@@ -134,14 +134,14 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
             reviewing={board.reviewing} disabled={!board.connected || board.pending || !!preview} onSelect={board.seek} onReturn={board.returnToLatest} />
         </div>
         {cardMode ? <div className="mb-3 lg:mb-0">
-          <CardPanel position={board.position} disabled={!board.connected || locked} onDraw={board.drawCard} />
+          <CardPanel position={board.position} disabled={!board.connected || locked} onDraw={board.drawCard} onEndSeries={board.endSeries} />
         </div> : !stats && board.position.outcome && <p role="status" className="mb-3 rounded-xl border border-border bg-muted p-4 font-medium">{board.position.outcome}</p>}
         <div className="order-2"><CapturedPieces pieces={board.position.captured_pieces} /></div>
       </div>
     </div>
-    {statsOpen && stats && gameFinished && board.position.outcome && <MatchStatistics stats={stats} outcome={board.position.outcome} onClose={() => setStatsOpen(false)} />}
+    {statsOpen && stats && gameFinished && board.position.outcome && <MatchStatistics stats={stats} cardMode={cardMode} outcome={board.position.outcome} onClose={() => setStatsOpen(false)} />}
     {board.promotionMoves.length > 0 && <PromotionDialog moves={board.promotionMoves} whiteTurn={whiteTurn} onSelect={board.promote} onCancel={board.cancelPromotion} />}
-    {board.confirmation && <CheckMoveDialog forfeitedMoves={board.confirmation.forfeited_moves} onConfirm={board.confirmMove} onCancel={board.cancelMove} />}
+    {board.confirmation && <CheckMoveDialog forfeitedMoves={board.confirmation.forfeited_moves} reason={board.confirmation.reason} onConfirm={board.confirmMove} onCancel={board.cancelMove} />}
     {resignOpen && canResign && <ResignDialog color={resignColor} onCancel={() => setResignOpen(false)} onConfirm={() => { board.resign(); setResignOpen(false); }} />}
   </main>;
 }

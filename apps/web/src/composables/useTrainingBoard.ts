@@ -10,7 +10,7 @@ const initialPosition: TrainingPosition = {
   type: 'position', mode: '28card', fen: INITIAL_FEN, legal_moves: [], can_undo: false, can_redo: false,
   active_card: null, moves_remaining: 0, deck_remaining: 28, discard_count: 0,
   last_discard: null, shuffle_count: 0, can_draw: true, in_check: false,
-  restore_options: [], outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], captured_pieces: [], capture_moves: [], tactical_moves: [], history: [], history_index: 0, history_length: 0, classic_stats: null,
+  restore_options: [], outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], player_decks: null, can_end_series: false, moved_squares: [], captured_pieces: [], capture_moves: [], tactical_moves: [], history: [], history_index: 0, history_length: 0, classic_stats: null,
 };
 
 export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
@@ -62,7 +62,7 @@ export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
             && (roomId
               ? !data.room?.reviewing && !previous.room?.reviewing && data.history_length === previous.history_length + 1
               : lastCommand.current?.type === 'move');
-          if (liveMove && capture && (capture.first_blood || capture.kills >= 2)) {
+          if (liveMove && capture && (capture.first_blood || capture.streak >= 2)) {
             setAnnouncement(capture);
           } else if (!previous || data.room?.reviewing || data.history_index < previous.history_index
             || ['seek', 'undo', 'redo', 'reset'].includes(lastCommand.current?.type ?? '')) {
@@ -172,6 +172,7 @@ export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
     move, playUci, selectSquare, setSelectedSquare, confirmMove,
     cancelMove: () => setConfirmation(null),
     drawCard: () => (!roomId || position.room?.can_act) && send({ type: 'draw_card' }),
+    endSeries: () => position.can_end_series && (!roomId || position.room?.can_act) && send({ type: 'end_series' }),
     requestTakeback: () => send({ type: 'request_takeback' }),
     cancelTakeback: () => send({ type: 'cancel_takeback' }),
     resign: () => send({ type: 'resign' }),

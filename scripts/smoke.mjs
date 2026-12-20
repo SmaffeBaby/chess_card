@@ -144,3 +144,74 @@ try {
   console.log('Opening library, square filtering for both colors, preview positions, Russian search, move guidance, undo and transpositions: OK');
   console.log(`${new URL(base).protocol === 'https:' ? 'HTTPS' : 'HTTP'}, API, OpenAPI, JWT rejection and WebSocket move validation: OK`);
 } finally { ws.close(); clearTimeout(timer); }
+
+const cards = new WebSocket(base.replace(/^http/, 'ws') + '/api/ws?mode=28card');
+const cardMessages = [];
+let cardWaiter;
+cards.onmessage = ({ data }) => {
+  const message = JSON.parse(data);
+  if (cardWaiter) { const resolve = cardWaiter; cardWaiter = undefined; resolve(message); }
+  else cardMessages.push(message);
+};
+const cardTimer = setTimeout(() => { console.error('28card smoke timeout'); process.exit(1); }, 15000);
+const nextCard = () => cardMessages.length ? Promise.resolve(cardMessages.shift()) : new Promise(resolve => { cardWaiter = resolve; });
+const act = async message => {
+  cards.send(JSON.stringify(message));
+  return nextCard();
+};
+try {
+  let current = await nextCard();
+  assert.equal(current.player_decks.white.deck_remaining, 14);
+  assert.equal(current.player_decks.black.deck_remaining, 14);
+  current = await act({ type: 'draw_card' });
+  assert.equal(current.player_decks.white.deck_remaining, 13);
+  assert.equal(current.player_decks.black.deck_remaining, 14);
+  const firstRank = current.active_card.rank;
+  current = await act({ type: 'move', uci: 'e2e4' });
+  if (current.can_end_series) {
+    const illegal = firstRank === 'A' ? 'g1f3' : 'e4e5';
+    assert(!current.legal_moves.includes(illegal));
+    assert.equal((await act({ type: 'move', uci: illegal })).type, 'error');
+    current = await act({ type: 'end_series' });
+    assert.equal(current.history.at(-1).kind, 'end_series');
+  }
+  assert.equal(current.fen.split(' ')[1], 'b');
+  assert.equal(current.player_decks.white.discard_count, 1);
+  current = await act({ type: 'draw_card' });
+  assert.equal(current.player_decks.black.deck_remaining, 13);
+  current = await act({ type: 'move', uci: 'd7d5' });
+  if (current.can_end_series) current = await act({ type: 'end_series' });
+  current = await act({ type: 'draw_card' });
+  const remaining = current.moves_remaining;
+  current = await act({ type: 'move', uci: 'e4d5' });
+  if (remaining > 1) {
+    assert.equal(current.type, 'check_confirmation');
+    assert.equal(current.reason, 'capture');
+    assert.equal(current.forfeited_moves, remaining - 1);
+    current = await act({ type: 'move', uci: 'e4d5', confirm_check: true });
+  }
+  assert.equal(current.type, 'position');
+  assert.equal(current.fen.split(' ')[1], 'b');
+  assert.equal(current.active_card, null);
+  assert.equal(current.player_decks.white.discard_count, 2);
+  assert.equal(current.player_decks.black.discard_count, 1);
+  assert(current.captured_pieces.includes('bP'));
+  assert.equal(current.classic_stats.last_capture.first_blood, true);
+  assert.equal(current.classic_stats.last_capture.streak, 1);
+  current = await act({ type: 'draw_card' });
+  current = await act({ type: 'move', uci: 'c7c6' });
+  if (current.can_end_series) current = await act({ type: 'end_series' });
+  current = await act({ type: 'draw_card' });
+  current = await act({ type: 'move', uci: 'd5c6', confirm_check: true });
+  assert.equal(current.classic_stats.last_capture.streak, 2);
+  assert.equal(current.classic_stats.last_capture.first_blood, false);
+  const pawn = current.classic_stats.pieces.find(piece => piece.start_square === 'e2');
+  assert.equal(pawn.kills, 2);
+  assert.equal(pawn.square, 'c6');
+  assert.equal(current.classic_stats.material.at(-1).balance, 2);
+  current = await act({ type: 'resign' });
+  assert(current.outcome);
+  assert.equal(current.classic_stats.pieces.find(piece => piece.start_square === 'e2').streak, 2);
+  console.log('28card training: independent decks, series rules and capture handover OK');
+  console.log('28card statistics: first blood, double kill, material and final results OK');
+} finally { cards.close(); clearTimeout(cardTimer); }

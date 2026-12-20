@@ -30,7 +30,7 @@ export function TrainingChessboard({ fen, orientation = 'white', connected, pend
   for (const square of castlingRookSquares) {
     squareStyles[square] = { ...squareStyles[square], boxShadow: 'inset 0 0 0 4px #496657', backgroundColor: '#c4ca77' };
   }
-  const streakBySquare = new Map(streaks.filter(piece => piece.square && piece.kills >= 2).map(piece => [piece.square, piece.kills]));
+  const streakBySquare = new Map(streaks.filter(piece => piece.square && piece.streak >= 2).map(piece => [piece.square, piece.streak]));
   return <div className="relative overflow-hidden rounded-lg border-4 border-[#243c30] sm:rounded-xl sm:border-8 shadow-xl">
     <Chessboard options={{
       position: fen,

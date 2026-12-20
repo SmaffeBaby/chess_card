@@ -59,9 +59,10 @@ async fn session(mut socket: WebSocket, state: AppState, mode: GameMode) {
                     let mut board = state.games.games.get_mut(&id).unwrap();
                     match board.play(&uci, confirm_check) {
                         Ok(None) => position_message(&board),
-                        Ok(Some(forfeited_moves)) => ServerMessage::CheckConfirmation {
+                        Ok(Some(confirmation)) => ServerMessage::CheckConfirmation {
                             uci,
-                            forfeited_moves,
+                            forfeited_moves: confirmation.forfeited_moves,
+                            reason: confirmation.reason,
                         },
                         Err(message) => ServerMessage::Error { message },
                     }
@@ -69,6 +70,13 @@ async fn session(mut socket: WebSocket, state: AppState, mode: GameMode) {
                 Ok(ClientMessage::DrawCard) => {
                     let mut board = state.games.games.get_mut(&id).unwrap();
                     match board.draw_card() {
+                        Ok(()) => position_message(&board),
+                        Err(message) => ServerMessage::Error { message },
+                    }
+                }
+                Ok(ClientMessage::EndSeries) => {
+                    let mut board = state.games.games.get_mut(&id).unwrap();
+                    match board.end_series() {
                         Ok(()) => position_message(&board),
                         Err(message) => ServerMessage::Error { message },
                     }

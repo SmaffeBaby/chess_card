@@ -8,6 +8,7 @@ pub enum ClientMessage {
         confirm_check: bool,
     },
     DrawCard,
+    EndSeries,
     Restore {
         role: String,
         square: String,
@@ -36,6 +37,7 @@ pub enum ServerMessage {
     CheckConfirmation {
         uci: String,
         forfeited_moves: u8,
+        reason: chess_core::SeriesEndReason,
     },
     Error {
         message: String,

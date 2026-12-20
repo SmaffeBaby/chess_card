@@ -2,22 +2,24 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowDownUp, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PlayingCard } from '@/components/cards/PlayingCard';
-import type { DiscardedCard, PlayerColor, PlayingCard as Card } from '@/types/training';
+import type { DiscardedCard, PlayerColor, PlayerDecks, PlayingCard as Card } from '@/types/training';
 import { sortCardEntries } from '@/utils/cards';
 import type { CardSort } from '@/utils/cards';
-import { ALL_CARDS, SUITS } from '@/constants/cards';
+import { ALL_CARDS, PLAYER_SUITS, SUITS } from '@/constants/cards';
 
 interface CardCollectionDialogProps {
   mode: 'deck' | 'discard';
+  playerDecks: PlayerDecks | null;
+  initialPlayer?: PlayerColor;
   remainingCards: Card[];
   activeCard: Card | null;
   discardedCards: DiscardedCard[];
   onClose: () => void;
 }
 
-export function CardCollectionDialog({ mode, remainingCards, activeCard, discardedCards, onClose }: CardCollectionDialogProps) {
+export function CardCollectionDialog({ mode, playerDecks, initialPlayer, remainingCards, activeCard, discardedCards, onClose }: CardCollectionDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [filter, setFilter] = useState<PlayerColor | 'all'>('all');
+  const [filter, setFilter] = useState<PlayerColor | 'all'>(playerDecks ? initialPlayer ?? 'white' : 'all');
   const [sortBy, setSortBy] = useState<CardSort>(mode === 'discard' ? 'discard' : 'suit');
   const [descending, setDescending] = useState(false);
   useEffect(() => {
@@ -26,22 +28,26 @@ export function CardCollectionDialog({ mode, remainingCards, activeCard, discard
     return () => element?.close();
   }, []);
   const discard = mode === 'discard';
-  const available = new Set(remainingCards.map(card => `${card.rank}-${card.suit}`));
+  const player = playerDecks && filter !== 'all' ? filter : null;
+  const inventory = player && playerDecks ? playerDecks[player].remaining_cards : remainingCards;
+  const cards = player ? ALL_CARDS.filter(card => PLAYER_SUITS[player].includes(card.suit)) : ALL_CARDS;
+  const owner = player === 'white' ? ' белых' : player === 'black' ? ' чёрных' : '';
+  const available = new Set(inventory.map(card => `${card.rank}-${card.suit}`));
   const filtered: { card: Card; player: PlayerColor | null; available: boolean }[] = discard
     ? discardedCards.filter(entry => filter === 'all' || entry.player === filter).map(entry => ({ ...entry, available: true }))
-    : ALL_CARDS.map(card => ({ card, player: null, available: available.has(`${card.rank}-${card.suit}`) }));
+    : cards.map(card => ({ card, player: null, available: available.has(`${card.rank}-${card.suit}`) }));
   const entries = sortCardEntries(filtered, sortBy, descending);
 
   return <dialog ref={dialog} onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="card-collection-title" className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-2xl border border-border bg-background p-3 text-foreground sm:p-5 shadow-xl backdrop:bg-black/40 md:p-7">
     <div className="flex items-start justify-between gap-4">
       <div>
-        <h2 id="card-collection-title" className="text-xl font-semibold">{discard ? 'Бита' : 'Карты в игре'}</h2>
-        <p className="mt-1 text-sm opacity-65">{discard ? `Сброшено карт: ${discardedCards.length}` : `Осталось в колоде: ${remainingCards.length}`}</p>
+        <h2 id="card-collection-title" className="text-xl font-semibold">{discard ? 'Бита' + owner : player ? 'Колода' + owner : 'Карты в игре'}</h2>
+        <p className="mt-1 text-sm opacity-65">{discard ? `Сброшено карт: ${filtered.length}` : `Осталось в колоде: ${inventory.length}`}</p>
       </div>
       <Button variant="outline" size="sm" aria-label="Закрыть окно карт" onClick={onClose} autoFocus><X size={18} /></Button>
     </div>
-    {discard && <div role="group" aria-label="Фильтр по игроку" className="mt-5 flex flex-wrap gap-2">
-      {([['all', 'Все'], ['white', 'Белые'], ['black', 'Чёрные']] as const).map(([value, label]) =>
+    {(discard || playerDecks) && <div role="group" aria-label="Фильтр по игроку" className="mt-5 flex flex-wrap gap-2">
+      {([['all', 'Все'], ['white', 'Белые'], ['black', 'Чёрные']] as const).filter(([value]) => !playerDecks || value !== 'all').map(([value, label]) =>
         <Button key={value} size="sm" variant={filter === value ? 'default' : 'outline'} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</Button>
       )}
     </div>}
@@ -58,7 +64,7 @@ export function CardCollectionDialog({ mode, remainingCards, activeCard, discard
         <ArrowDownUp size={15} />{sortBy === 'discard' ? (descending ? 'Сначала новые' : 'Сначала старые') : (descending ? 'По убыванию' : 'По возрастанию')}
       </Button>
     </div>
-    {!discard && activeCard && <div className="mt-5 flex items-center gap-4 rounded-xl bg-muted p-3">
+    {!discard && activeCard && (!player || PLAYER_SUITS[player].includes(activeCard.suit)) && <div className="mt-5 flex items-center gap-4 rounded-xl bg-muted p-3">
       <PlayingCard card={activeCard} small /><p className="text-sm">Сейчас разыгрывается</p>
     </div>}
     {!discard && <p className="mt-4 text-xs opacity-60">Бледные карты уже вышли из колоды.</p>}

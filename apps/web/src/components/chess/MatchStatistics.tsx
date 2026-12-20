@@ -15,7 +15,7 @@ function PieceIcon({ code }: { code: string }) {
   </span>;
 }
 
-export function MaterialGraph({ points }: { points: ClassicStats['material'] }) {
+export function MaterialGraph({ points, cardMode = false }: { points: ClassicStats['material']; cardMode?: boolean }) {
   const [selected, setSelected] = useState<number | null>(null);
   const last = points.length - 1;
   if (last < 0) return null;
@@ -28,10 +28,12 @@ export function MaterialGraph({ points }: { points: ClassicStats['material'] }) 
   const line = points.map((point, index) => `${x(index)},${y(point.balance)}`).join(' ');
   const area = `${left},${mid} ${line} ${x(last)},${mid}`;
   const balanceText = point.balance === 0 ? 'Равенство' : `${point.balance > 0 ? 'Белые' : 'Чёрные'} +${Math.abs(point.balance)}`;
+  const stepLabel = active === 0 ? 'Начало' : cardMode ? `Действие ${active}` : `${Math.ceil(point.index / 2)}${point.index % 2 ? '.' : '…'} ход`;
+  const endLabel = cardMode ? `Действий: ${last}` : last ? `${Math.ceil(points[last].index / 2)} ход` : '0 ходов';
   return <div>
     <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-sm">
       <span className="font-medium text-primary">Баланс материала</span>
-      <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold tabular-nums">{point.index ? `${Math.ceil(point.index / 2)}${point.index % 2 ? '.' : '…'} ход · ` : 'Начало · '}{balanceText}</span>
+      <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold tabular-nums">{stepLabel} · {balanceText}</span>
     </div>
     <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label={`Баланс материала от начала до конца. ${balanceText}.`}>
       <rect x={left} y="12" width={right - left} height={mid - 12} rx="5" fill="#dce8df" opacity=".55" />
@@ -45,8 +47,8 @@ export function MaterialGraph({ points }: { points: ClassicStats['material'] }) 
       <line x1={x(active)} x2={x(active)} y1="12" y2={height - 12} stroke="#9b763d" strokeDasharray="4 4" />
       <circle cx={x(active)} cy={y(point.balance)} r="5" fill="#b98631" stroke="#fff" strokeWidth="2" />
     </svg>
-    <div className="flex items-center justify-between text-xs opacity-70"><span>Начало</span><span>{last ? `${Math.ceil(points[last].index / 2)} ход` : '0 ходов'}</span></div>
-    <input type="range" aria-label="Ход на графике" aria-valuetext={`${point.index} полуходов, ${balanceText}`} min={0} max={Math.max(1, last)} value={active}
+    <div className="flex items-center justify-between text-xs opacity-70"><span>Начало</span><span>{endLabel}</span></div>
+    <input type="range" aria-label={cardMode ? 'Действие на графике' : 'Ход на графике'} aria-valuetext={`${stepLabel}, ${balanceText}`} min={0} max={Math.max(1, last)} value={active}
       disabled={last === 0} onChange={event => setSelected(Number(event.target.value))} className="mt-2 block w-full cursor-pointer accent-primary disabled:cursor-default" />
     <p className="mt-1 text-xs opacity-65">Выше нуля лидируют белые, ниже — чёрные. Пешка — 1, конь и слон — 3, ладья — 5, ферзь — 9.</p>
   </div>;
@@ -63,9 +65,9 @@ function PieceTable({ pieces, color }: { pieces: PieceStats[]; color: 'w' | 'b' 
       <thead><tr className="border-b border-border text-left text-xs opacity-65"><th className="px-3 py-2 font-medium">Фигура</th><th className="px-1 text-center font-medium" title="Взято / потеряна">K/D</th><th className="px-3 text-right font-medium">Клетки</th></tr></thead>
       <tbody>{side.map(piece => <tr key={piece.start_square} className="border-b border-border/70 last:border-0">
         <td className="px-3 py-1.5"><div className="flex items-center gap-2">
-          <span className={piece.deaths ? 'opacity-55' : ''}><PieceIcon code={piece.piece} /></span>
+          <span className={piece.square === null ? 'opacity-55' : ''}><PieceIcon code={piece.piece} /></span>
           <div className="min-w-0"><div className="text-xs font-medium sm:text-sm">{pieceName(piece.piece)} <span className="font-mono text-xs opacity-65">{piece.start_square}</span>{piece.checkmate && <span title="Поставила мат" className="ml-1 text-[#a8721b]">★</span>}</div>
-            <div className="text-[10px] opacity-60">{piece.deaths ? 'Потеряна' : `На ${piece.square}`}{piece.piece !== piece.initial_piece && ' · Превращение'}</div></div>
+            <div className="text-[10px] opacity-60">{piece.square === null ? 'Потеряна' : `На ${piece.square}`}{piece.square !== null && piece.deaths > 0 && ' · Восстановлена'}{piece.piece !== piece.initial_piece && ' · Превращение'}</div></div>
         </div></td>
         <td className="whitespace-nowrap px-1 text-center font-mono text-xs tabular-nums sm:text-sm"><span className="font-semibold text-primary">{piece.kills}</span><span className="opacity-45"> / </span><span className={piece.deaths ? 'text-[#a32626]' : 'opacity-55'}>{piece.deaths}</span></td>
         <td className="px-3 text-right font-mono text-xs tabular-nums opacity-75">{piece.initial_piece.endsWith('P') ? piece.pawn_distance : '—'}</td>
@@ -74,7 +76,7 @@ function PieceTable({ pieces, color }: { pieces: PieceStats[]; color: 'w' | 'b' 
   </section>;
 }
 
-export function MatchStatistics({ stats, outcome, onClose }: { stats: ClassicStats; outcome: string; onClose: () => void }) {
+export function MatchStatistics({ stats, outcome, onClose, cardMode = false }: { stats: ClassicStats; outcome: string; onClose: () => void; cardMode?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
@@ -108,7 +110,7 @@ export function MatchStatistics({ stats, outcome, onClose }: { stats: ClassicSta
           <h3 className="flex items-center gap-2 text-sm font-semibold text-primary"><Footprints size={18} /> Забег пешек</h3>
           <div className="mt-3 space-y-3">{pawnLeaders.map(leader => <div key={leader.color}>
             <div className="flex items-center justify-between gap-2 text-sm"><span className="flex min-w-0 items-center gap-1 font-medium"><PieceIcon code={`${leader.color}P`} />{leader.color === 'w' ? 'Белые' : 'Чёрные'} {leader.distance > 0 && leader.distance === longest && <Trophy size={15} className="shrink-0 text-[#9b763d]" />}</span><span className="shrink-0 font-semibold tabular-nums">{leader.distance} кл.</span></div>
-            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/80"><div className={`h-full rounded-full ${leader.color === 'w' ? 'bg-[#739379]' : 'bg-[#243c30]'}`} style={{ width: `${leader.distance / 6 * 100}%` }} /></div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/80"><div className={`h-full rounded-full ${leader.color === 'w' ? 'bg-[#739379]' : 'bg-[#243c30]'}`} style={{ width: `${leader.distance / Math.max(6, longest) * 100}%` }} /></div>
             <p className="mt-1 text-xs opacity-65">{leader.distance > 0 ? leader.pawns.map(pawn => pawn.start_square).join(', ') : 'Без продвижения'}</p>
           </div>)}</div>
           {longest > 0 && <p className="mt-3 text-xs font-medium text-primary">{pawnLeaders.every(leader => leader.distance === longest) ? 'Обе стороны прошли одинаковое расстояние' : `Лидируют ${pawnLeaders[0].distance === longest ? 'белые' : 'чёрные'}`}</p>}
@@ -116,9 +118,9 @@ export function MatchStatistics({ stats, outcome, onClose }: { stats: ClassicSta
       </div>
       <section className="rounded-xl border border-border bg-white/60 p-4">
         <h3 className="mb-3 flex items-center gap-2 font-semibold"><Activity size={18} className="text-primary" /> Ход партии</h3>
-        <MaterialGraph points={stats.material} />
+        <MaterialGraph points={stats.material} cardMode={cardMode} />
       </section>
-      <section><h3 className="font-semibold">Статистика всех фигур</h3><p className="mb-3 mt-1 text-xs opacity-70">K/D — взято фигур / потери. Клетки — путь пешки по вертикали до превращения.</p>
+      <section><h3 className="font-semibold">Статистика всех фигур</h3><p className="mb-3 mt-1 text-xs opacity-70">K/D — взято фигур / потери. Клетки — {cardMode ? 'суммарный путь пешки по вертикали за все жизни. Восстановление сохраняет K/D и начинает новую серию взятий.' : 'путь пешки по вертикали до превращения.'}</p>
         <div className="grid gap-3 sm:grid-cols-2"><PieceTable pieces={stats.pieces} color="w" /><PieceTable pieces={stats.pieces} color="b" /></div>
       </section>
       <Button className="w-full" variant="outline" onClick={onClose}>Вернуться к доске</Button>

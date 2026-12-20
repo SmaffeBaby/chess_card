@@ -20,7 +20,7 @@ pub enum Rank {
 impl Rank {
     pub fn moves(self) -> u8 {
         match self {
-            Self::Two => 2,
+            Self::Two | Self::A => 2,
             Self::Three => 3,
             Self::Four => 4,
             _ => 1,
@@ -56,13 +56,19 @@ pub struct Deck {
 
 impl Default for Deck {
     fn default() -> Self {
+        Self::with_suits(&[Suit::Hearts, Suit::Diamonds, Suit::Clubs, Suit::Spades])
+    }
+}
+
+impl Deck {
+    pub fn with_suits(suits: &[Suit]) -> Self {
         let mut deck = Self {
-            draw: Vec::with_capacity(28),
+            draw: Vec::with_capacity(suits.len() * 7),
             discard: Vec::new(),
             shuffles: 0,
             rng: ChaCha12Rng::from_rng(&mut rand::rng()),
         };
-        for suit in [Suit::Hearts, Suit::Diamonds, Suit::Clubs, Suit::Spades] {
+        for &suit in suits {
             for rank in [
                 Rank::Two,
                 Rank::Three,
@@ -78,9 +84,7 @@ impl Default for Deck {
         deck.draw.shuffle(&mut deck.rng);
         deck
     }
-}
 
-impl Deck {
     pub fn take(&mut self) -> Option<Card> {
         if self.draw.is_empty() && !self.discard.is_empty() {
             std::mem::swap(&mut self.draw, &mut self.discard);

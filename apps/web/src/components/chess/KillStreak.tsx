@@ -21,8 +21,8 @@ export function StreakMarker({ kills }: { kills: number }) {
 
 export function KillAnnouncement({ capture }: { capture: CaptureEvent }) {
   const Piece = defaultPieces[capture.piece];
-  const rampage = capture.kills >= 5;
-  const title = capture.first_blood ? 'FIRST BLOOD' : streakTitle(capture.kills);
+  const rampage = capture.streak >= 5;
+  const title = capture.first_blood ? 'FIRST BLOOD' : streakTitle(capture.streak);
   return <div key={capture.index} role="status" className={`kill-announcement pointer-events-none absolute inset-x-0 top-[8%] z-40 mx-auto flex w-max max-w-[94%] items-center gap-2 rounded-xl border px-3 py-2 text-white sm:gap-4 sm:px-5 sm:py-3 ${rampage ? 'border-[#ff81bc] bg-[#331828]/95 shadow-[0_0_40px_#f254aa90]' : 'border-[#e8b35e] bg-[#211b14]/95 shadow-[0_0_30px_#f6a84485]'}`}>
     <div className="grid size-10 shrink-0 place-items-center rounded-lg border border-white/20 bg-[#f7efd9] p-1 sm:size-14">
       {Piece && <Piece svgStyle={{ width: '100%', height: '100%' }} />}
@@ -30,7 +30,7 @@ export function KillAnnouncement({ capture }: { capture: CaptureEvent }) {
     <div className="min-w-0 text-center">
       <div className={`text-xs font-semibold tracking-widest ${rampage ? 'text-[#ffb2da]' : 'text-[#ffd28b]'}`}>{capture.piece.startsWith('w') ? 'БЕЛЫЕ' : 'ЧЁРНЫЕ'} · {capture.square}</div>
       <div className={`whitespace-nowrap text-lg font-black tracking-wide sm:text-3xl ${rampage ? 'text-[#ffb2da]' : 'text-[#ffdc9e]'}`}>{title}</div>
-      <div className="text-xs opacity-85">Взятий этой фигурой · {capture.kills}</div>
+      <div className="text-xs opacity-85">Взятий в серии · {capture.streak}</div>
     </div>
     {rampage ? <span aria-hidden="true" className="text-3xl sm:text-4xl">👹</span> : capture.first_blood ? <Swords aria-hidden="true" className="size-7 text-[#ffca7b] sm:size-9" /> : <Flame aria-hidden="true" className="size-7 fill-[#f38536] text-[#ffca7b] sm:size-9" />}
   </div>;

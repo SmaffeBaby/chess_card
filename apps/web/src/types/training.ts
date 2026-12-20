@@ -5,6 +5,8 @@ export type PlayingCard = { rank: CardRank; suit: CardSuit };
 export type GameMode = '28card' | 'classic';
 export type PlayerColor = 'white' | 'black';
 export type DiscardedCard = { card: PlayingCard; player: PlayerColor };
+export type DeckView = { deck_remaining: number; discard_count: number; last_discard: PlayingCard | null; shuffle_count: number; remaining_cards: PlayingCard[] };
+export type PlayerDecks = Record<PlayerColor, DeckView>;
 export type RestoreOption = { role: string; square: string; piece: string };
 export type TacticalMove = { uci: string; kind: 'mate' | 'check' | 'capture' | 'escape'; capture: string | null; recapturable: boolean };
 
@@ -12,7 +14,7 @@ export type HistoryEntry = {
   index: number;
   player: PlayerColor;
   card: PlayingCard | null;
-  kind: 'draw' | 'move' | 'restore' | 'resign';
+  kind: 'draw' | 'move' | 'restore' | 'resign' | 'end_series';
   label: string;
   from: string | null;
   to: string | null;
@@ -25,7 +27,7 @@ export type TrainingCommand =
   | { type: 'respond_takeback'; accept: boolean }
   | { type: 'seek'; index: number }
   | { type: 'restore'; role: string; square: string }
-  | { type: 'draw_card' | 'undo' | 'redo' | 'reset' | 'resign' | 'ping' };
+  | { type: 'draw_card' | 'end_series' | 'undo' | 'redo' | 'reset' | 'resign' | 'ping' };
 
 export type PieceStats = {
   start_square: string;
@@ -33,6 +35,7 @@ export type PieceStats = {
   piece: string;
   square: string | null;
   kills: number;
+  streak: number;
   deaths: number;
   captured_value: number;
   pawn_distance: number;
@@ -44,6 +47,7 @@ export type CaptureEvent = {
   piece: string;
   square: string;
   kills: number;
+  streak: number;
   first_blood: boolean;
 };
 
@@ -75,6 +79,9 @@ export type TrainingPosition = {
   checked_king: string | null;
   remaining_cards: PlayingCard[];
   discarded_cards: DiscardedCard[];
+  player_decks: PlayerDecks | null;
+  can_end_series: boolean;
+  moved_squares: string[];
   captured_pieces: string[];
   capture_moves: string[];
   tactical_moves: TacticalMove[];
@@ -84,7 +91,7 @@ export type TrainingPosition = {
   classic_stats: ClassicStats | null;
 };
 
-export type CheckConfirmation = { type: 'check_confirmation'; uci: string; forfeited_moves: number };
+export type CheckConfirmation = { type: 'check_confirmation'; uci: string; forfeited_moves: number; reason?: 'check' | 'capture' };
 export type TrainingMessage =
   | TrainingPosition
   | CheckConfirmation

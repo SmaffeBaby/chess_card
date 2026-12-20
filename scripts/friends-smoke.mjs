@@ -69,9 +69,12 @@ try {
  const outsider=new Client(room.id,eve);assert.equal((await outsider.next()).type,'error');outsider.close();
  await rejected(b,{type:'draw_card'});
  a.send({type:'draw_card'});await Promise.all([position(a),position(b)]);assert.deepEqual(a.latest.active_card,b.latest.active_card);
+ assert.equal(a.latest.player_decks.white.deck_remaining,13);
+ assert.equal(a.latest.player_decks.black.deck_remaining,14);
  const steps=a.latest.moves_remaining;
+ const moves=a.latest.active_card.rank==='A'?['g1f3','f3g1']:['g1f3','b1c3','e2e4','d2d4'];
  for(let step=0;step<steps;step++){
-  const uci=['g1f3','f3g1'].find(move=>a.latest.legal_moves.includes(move));assert(uci);
+  const uci=moves[step];assert(a.latest.legal_moves.includes(uci));
   a.send({type:'move',uci});await Promise.all([position(a),position(b)]);assert.equal(a.latest.fen,b.latest.fen);
  }
  assert(b.latest.room.can_act);assert(!a.latest.room.can_act);
@@ -176,10 +179,20 @@ try {
  const cardResignA=new Client(cardResign.id,alice);await position(cardResignA);
  await rejected(cardResignA,{type:'resign'});
  await api(`/${cardResign.id}/join`,bob,'POST');await position(cardResignA);
- cardResignA.send({type:'resign'});await position(cardResignA);
+ const cardResignB=new Client(cardResign.id,bob);await position(cardResignB);
+ for(const [client,uci] of [[cardResignB,'e2e4'],[cardResignA,'d7d5'],[cardResignB,'e4d5'],[cardResignA,'c7c6'],[cardResignB,'d5c6']]){
+  client.send({type:'draw_card'});await Promise.all([position(cardResignA),position(cardResignB)]);
+  client.send({type:'move',uci,confirm_check:true});await Promise.all([position(cardResignA),position(cardResignB)]);
+  if(client.latest.can_end_series){client.send({type:'end_series'});await Promise.all([position(cardResignA),position(cardResignB)])}
+  assert.deepEqual(cardResignA.latest.classic_stats,cardResignB.latest.classic_stats);
+ }
+ assert.equal(cardResignA.latest.classic_stats.last_capture.streak,2);
+ const cardFinalStats=cardResignA.latest.classic_stats;
+ cardResignA.send({type:'resign'});await Promise.all([position(cardResignA),position(cardResignB)]);
  assert(cardResignA.latest.room.finished);
  assert.match(cardResignA.latest.outcome,/Чёрные сдались\. Победили белые/);
- cardResignA.close();
+ assert.deepEqual(cardResignA.latest.classic_stats.pieces,cardFinalStats.pieces);
+ cardResignA.close();cardResignB.close();
  classicA.close();classicB.close();
  a.close();b.close();
  console.log('Friends: classic and card modes, side choices and multiple active games OK; checking restart');
@@ -187,6 +200,7 @@ try {
  for(let attempt=0;attempt<60;attempt++){try{if((await fetch(base+'/api/health')).ok)break}catch{}await new Promise(r=>setTimeout(r,1000));}
  const rejoined=new Client(room.id,bob);await position(rejoined);assert.equal(rejoined.latest.fen,saved.fen);assert.deepEqual(rejoined.latest.active_card,saved.active);assert.equal(rejoined.latest.moves_remaining,saved.remaining);assert.equal(rejoined.latest.history_length,saved.history);rejoined.close();
  const classicRejoined=new Client(classic.id,alice);await position(classicRejoined);assert.equal(classicRejoined.latest.fen,classicFen);assert.equal(classicRejoined.latest.mode,'classic');assert.equal(classicRejoined.latest.history_length,3);assert(classicRejoined.latest.room.finished);assert.match(classicRejoined.latest.outcome,/Чёрные сдались/);classicRejoined.close();
+ const cardRejoined=new Client(cardResign.id,alice);await position(cardRejoined);assert.deepEqual(cardRejoined.latest.classic_stats.pieces,cardFinalStats.pieces);assert(cardRejoined.latest.room.finished);cardRejoined.close();
  assert.equal((await favoriteApi(alice)).data[0].opening_name,'Italian Game');
  assert.equal((await favoriteApi(alice,'DELETE','?opening_name=eq.Italian%20Game')).data.length,1);
  assert.deepEqual((await favoriteApi(alice)).data,[]);

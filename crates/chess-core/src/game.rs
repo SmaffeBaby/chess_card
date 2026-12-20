@@ -1,11 +1,11 @@
 use crate::{
     GameMode,
-    cards::{Card, Deck, Rank},
+    cards::{Card, Deck, Rank, Suit},
 };
 use serde::{Deserialize, Serialize};
 use shakmaty::{
-    Board, CastlingMode, Chess, Color, EnPassantMode, FromSetup, Piece, Position, Role, Square,
-    fen::Fen, uci::UciMove,
+    Board, CastlingMode, Chess, Color, EnPassantMode, File, FromSetup, Move, Piece, Position, Role,
+    Square, fen::Fen, uci::UciMove,
 };
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -16,6 +16,12 @@ struct State {
     )]
     position: Chess,
     deck: Deck,
+    #[serde(default)]
+    black_deck: Option<Deck>,
+    #[serde(default)]
+    moved_squares: Vec<String>,
+    #[serde(default)]
+    handover_fen: Option<String>,
     active: Option<Card>,
     remaining: u8,
     #[serde(with = "captured_serde")]
@@ -31,7 +37,10 @@ impl Default for State {
     fn default() -> Self {
         Self {
             position: Chess::default(),
-            deck: Deck::default(),
+            deck: Deck::with_suits(&[Suit::Hearts, Suit::Diamonds]),
+            black_deck: Some(Deck::with_suits(&[Suit::Clubs, Suit::Spades])),
+            moved_squares: Vec::new(),
+            handover_fen: None,
             active: None,
             remaining: 0,
             captured: Vec::new(),
@@ -40,6 +49,28 @@ impl Default for State {
             discarded: Vec::new(),
             event: None,
         }
+    }
+}
+
+impl State {
+    fn deck_for(&self, color: Color) -> &Deck {
+        if color == Color::Black {
+            self.black_deck.as_ref().unwrap_or(&self.deck)
+        } else {
+            &self.deck
+        }
+    }
+
+    fn deck_for_mut(&mut self, color: Color) -> &mut Deck {
+        if color == Color::Black {
+            self.black_deck.as_mut().unwrap_or(&mut self.deck)
+        } else {
+            &mut self.deck
+        }
+    }
+
+    fn new_card_rules(&self) -> bool {
+        self.black_deck.is_some()
     }
 }
 
@@ -84,6 +115,48 @@ pub struct HistoryEntry {
 }
 
 #[derive(Serialize)]
+pub struct DeckView {
+    pub deck_remaining: usize,
+    pub discard_count: usize,
+    pub last_discard: Option<Card>,
+    pub shuffle_count: u32,
+    pub remaining_cards: Vec<Card>,
+}
+
+impl DeckView {
+    fn from_deck(deck: &Deck) -> Self {
+        let mut remaining_cards = deck.draw.clone();
+        remaining_cards.sort_by_key(|card| (card.suit as u8, card.rank as u8));
+        Self {
+            deck_remaining: deck.draw.len(),
+            discard_count: deck.discard.len(),
+            last_discard: deck.discard.last().copied(),
+            shuffle_count: deck.shuffles,
+            remaining_cards,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct PlayerDecks {
+    pub white: DeckView,
+    pub black: DeckView,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeriesEndReason {
+    Check,
+    Capture,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeriesConfirmation {
+    pub forfeited_moves: u8,
+    pub reason: SeriesEndReason,
+}
+
+#[derive(Serialize)]
 pub struct GameView {
     pub mode: GameMode,
     pub fen: String,
@@ -104,6 +177,9 @@ pub struct GameView {
     pub checked_king: Option<String>,
     pub remaining_cards: Vec<Card>,
     pub discarded_cards: Vec<DiscardedCard>,
+    pub player_decks: Option<PlayerDecks>,
+    pub can_end_series: bool,
+    pub moved_squares: Vec<String>,
     pub captured_pieces: Vec<String>,
     pub capture_moves: Vec<String>,
     pub tactical_moves: Vec<crate::classic::TacticalMove>,
@@ -118,6 +194,45 @@ fn from_setup(setup: shakmaty::Setup) -> Result<Chess, String> {
         .or_else(|e| e.ignore_impossible_check())
         .or_else(|e| e.ignore_too_much_material())
         .map_err(|_| "После действия король должен быть в безопасности".into())
+}
+
+fn card_move_allowed(rank: Rank, moved: &[String], m: Move) -> bool {
+    if moved.is_empty() {
+        return true;
+    }
+    let Some(from) = m.from() else {
+        return false;
+    };
+    if rank == Rank::A {
+        return moved[0] == from.to_string();
+    }
+    if moved.contains(&from.to_string()) {
+        return false;
+    }
+    if let Move::Castle { rook, .. } = m {
+        return !moved.contains(&rook.to_string());
+    }
+    true
+}
+
+fn moved_after(rank: Rank, moved: &[String], m: Move) -> Vec<String> {
+    let uci = UciMove::from_move(m, CastlingMode::Standard).to_string();
+    let destination = uci[2..4].to_string();
+    // On an ace the king remains the chosen figure when castling.
+    if rank == Rank::A {
+        return vec![destination];
+    }
+    let mut squares = moved.to_vec();
+    squares.push(destination);
+    if let Move::Castle { king, rook } = m {
+        let file = if rook.file() > king.file() {
+            File::F
+        } else {
+            File::D
+        };
+        squares.push(Square::from_coords(file, king.rank()).to_string());
+    }
+    squares
 }
 
 fn serialize_position<S: serde::Serializer>(
@@ -206,6 +321,7 @@ impl Game {
         };
         if mode == GameMode::Classic {
             game.state.deck.draw.clear();
+            game.state.black_deck = None;
         }
         game
     }
@@ -248,12 +364,12 @@ impl Game {
     }
     fn finish_card(&mut self) {
         if let Some(card) = self.state.active.take() {
-            self.state.deck.discard.push(card);
             let owner = self
                 .state
                 .active_owner
                 .take()
                 .expect("active card has an owner");
+            self.state.deck_for_mut(owner).discard.push(card);
             self.state.discarded.push(DiscardedCard {
                 card,
                 player: if owner == Color::White {
@@ -265,19 +381,41 @@ impl Game {
             });
         }
         self.state.remaining = 0;
+        self.state.moved_squares.clear();
+        self.state.handover_fen = None;
     }
     pub fn view(&self) -> GameView {
         let s = &self.state;
         let can_move =
             s.outcome.is_none() && (self.mode == GameMode::Classic || s.active.is_some());
+        let moves: Vec<Move> = if can_move {
+            s.position
+                .legal_moves()
+                .into_iter()
+                .filter(|m| {
+                    !s.new_card_rules()
+                        || s.active
+                            .is_none_or(|card| card_move_allowed(card.rank, &s.moved_squares, *m))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let black_deck = s.black_deck.as_ref();
         GameView {
             mode: self.mode,
-            classic_stats: (self.mode == GameMode::Classic).then(|| {
+            classic_stats: Some({
+                let card_mate = self.mode == GameMode::Cards
+                    && s.outcome.is_some()
+                    && s.event.as_ref().is_some_and(|action| action.kind == "draw")
+                    && s.position.is_checkmate();
                 crate::classic_stats::calculate(
                     self.past
                         .iter()
                         .chain(std::iter::once(s))
                         .map(|state| (&state.position, state.event.as_ref())),
+                    self.mode,
+                    card_mate,
                 )
             }),
             history: self
@@ -296,41 +434,39 @@ impl Game {
             history_index: self.past.len(),
             history_length: self.past.len() + self.future.len(),
             tactical_moves: Vec::new(),
-            capture_moves: if can_move {
-                s.position
-                    .legal_moves()
-                    .iter()
-                    .filter(|m| m.is_capture())
-                    .map(|m| UciMove::from_move(*m, CastlingMode::Standard).to_string())
-                    .collect()
-            } else {
-                Vec::new()
-            },
+            capture_moves: moves
+                .iter()
+                .filter(|m| m.is_capture())
+                .map(|m| UciMove::from_move(*m, CastlingMode::Standard).to_string())
+                .collect(),
             fen: Fen::from_position(&s.position, EnPassantMode::Legal).to_string(),
-            legal_moves: if can_move {
-                s.position
-                    .legal_moves()
-                    .iter()
-                    .map(|m| UciMove::from_move(*m, CastlingMode::Standard).to_string())
-                    .collect()
-            } else {
-                Vec::new()
-            },
+            legal_moves: moves
+                .iter()
+                .map(|m| UciMove::from_move(*m, CastlingMode::Standard).to_string())
+                .collect(),
             can_undo: !self.past.is_empty(),
             can_redo: !self.future.is_empty(),
             active_card: s.active,
             moves_remaining: s.remaining,
-            deck_remaining: s.deck.draw.len(),
-            discard_count: s.deck.discard.len(),
-            last_discard: s.deck.discard.last().copied(),
-            shuffle_count: s.deck.shuffles,
+            deck_remaining: s.deck.draw.len() + black_deck.map_or(0, |deck| deck.draw.len()),
+            discard_count: s.deck.discard.len() + black_deck.map_or(0, |deck| deck.discard.len()),
+            last_discard: s.discarded.last().map(|entry| entry.card),
+            shuffle_count: s.deck.shuffles + black_deck.map_or(0, |deck| deck.shuffles),
+            player_decks: black_deck.map(|deck| PlayerDecks {
+                white: DeckView::from_deck(&s.deck),
+                black: DeckView::from_deck(deck),
+            }),
+            can_end_series: s.new_card_rules()
+                && s.active.is_some()
+                && s.handover_fen.is_some()
+                && s.outcome.is_none(),
+            moved_squares: s.moved_squares.clone(),
             can_draw: self.mode == GameMode::Cards && s.active.is_none() && s.outcome.is_none(),
             in_check: s.position.is_check(),
             restore_options: self.restore_options(),
             outcome: s.outcome.clone(),
             danger_moves: if can_move {
-                s.position
-                    .legal_moves()
+                moves
                     .iter()
                     .filter_map(|m| {
                         let uci = UciMove::from_move(*m, CastlingMode::Standard).to_string();
@@ -365,6 +501,9 @@ impl Game {
             // Return the inventory in a fixed order, never the secret draw order.
             remaining_cards: {
                 let mut cards = s.deck.draw.clone();
+                if let Some(deck) = black_deck {
+                    cards.extend(deck.draw.iter().copied());
+                }
                 cards.sort_by_key(|c| (c.suit as u8, c.rank as u8));
                 cards
             },
@@ -405,17 +544,28 @@ impl Game {
             return Err("Сначала завершите розыгрыш текущей карты".into());
         }
         self.checkpoint();
-        if self.state.deck.draw.is_empty() {
-            self.state.discarded.clear();
+        let color = self.state.position.turn();
+        if self.state.deck_for(color).draw.is_empty() {
+            if self.state.new_card_rules() {
+                self.state
+                    .discarded
+                    .retain(|entry| entry.player != player_name(color));
+            } else {
+                self.state.discarded.clear();
+            }
         }
         let card = self
             .state
-            .deck
+            .deck_for_mut(color)
             .take()
-            .expect("the 28 cards are in draw or discard");
-        self.state.remaining = card.rank.moves();
+            .expect("the player's cards are in draw or discard");
+        self.state.remaining = if card.rank == Rank::A && !self.state.new_card_rules() {
+            1
+        } else {
+            card.rank.moves()
+        };
         self.state.active = Some(card);
-        self.state.active_owner = Some(self.state.position.turn());
+        self.state.active_owner = Some(color);
         self.state.event = Some(HistoryAction {
             player: player_name(self.state.position.turn()).into(),
             card: Some(card),
@@ -445,7 +595,11 @@ impl Game {
     }
     /// Returns the number of forfeited moves when confirmation is required.
     /// The position and history remain unchanged until the move is confirmed.
-    pub fn play(&mut self, uci: &str, confirm_check: bool) -> Result<Option<u8>, String> {
+    pub fn play(
+        &mut self,
+        uci: &str,
+        confirm_check: bool,
+    ) -> Result<Option<SeriesConfirmation>, String> {
         if self.state.outcome.is_some() {
             return Err("Партия завершена".into());
         }
@@ -456,14 +610,71 @@ impl Game {
         let m = uci
             .to_move(&self.state.position)
             .map_err(|_| "Нелегальный ход".to_string())?;
+        let new_rules = self.state.new_card_rules();
+        if new_rules
+            && self
+                .state
+                .active
+                .is_some_and(|card| !card_move_allowed(card.rank, &self.state.moved_squares, m))
+        {
+            return Err(
+                if self.state.active.is_some_and(|card| card.rank == Rank::A) {
+                    "Туз позволяет продолжить ход только той же фигурой"
+                } else {
+                    "Эта фигура уже ходила по текущей карте"
+                }
+                .into(),
+            );
+        }
         let mut next = self.state.position.clone();
         next.play_unchecked(m);
         let checking = next.is_check();
-        if checking && self.state.remaining > 1 && !confirm_check {
-            return Ok(Some(self.state.remaining - 1));
-        }
         let remaining = self.state.remaining.saturating_sub(1);
-        let uci_text = uci.to_string();
+        let end_reason = if checking {
+            Some(SeriesEndReason::Check)
+        } else if new_rules && m.is_capture() {
+            Some(SeriesEndReason::Capture)
+        } else {
+            None
+        };
+        if let Some(reason) = end_reason {
+            if remaining > 0 && !confirm_check {
+                return Ok(Some(SeriesConfirmation {
+                    forfeited_moves: remaining,
+                    reason,
+                }));
+            }
+        }
+        let moved = if new_rules {
+            self.state
+                .active
+                .map(|card| moved_after(card.rank, &self.state.moved_squares, m))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let mut keep_turn = false;
+        let mut handover_fen = None;
+        if remaining > 0 && end_reason.is_none() {
+            let mut setup = next.to_setup(EnPassantMode::Always);
+            setup.swap_turn();
+            let continued = from_setup(setup)?;
+            if continued.legal_moves().iter().any(|candidate| {
+                !new_rules
+                    || self
+                        .state
+                        .active
+                        .is_none_or(|card| card_move_allowed(card.rank, &moved, *candidate))
+            }) {
+                if new_rules {
+                    handover_fen =
+                        Some(Fen::from_position(&next, EnPassantMode::Always).to_string());
+                }
+                next = continued;
+                keep_turn = true;
+            }
+        }
+        let uci_text = UciMove::from_move(m, CastlingMode::Standard).to_string();
         let event = HistoryAction {
             player: player_name(self.state.position.turn()).into(),
             card: self.state.active,
@@ -485,18 +696,12 @@ impl Game {
             ),
             from: Some(uci_text[..2].into()),
             to: Some(uci_text[2..4].into()),
-            forfeited_moves: if checking { remaining } else { 0 },
+            forfeited_moves: if checking || (new_rules && !keep_turn) {
+                remaining
+            } else {
+                0
+            },
         };
-        let mut keep_turn = false;
-        if remaining > 0 && !checking {
-            let mut setup = next.to_setup(EnPassantMode::Always);
-            setup.swap_turn();
-            let continued = from_setup(setup)?;
-            if !continued.legal_moves().is_empty() {
-                next = continued;
-                keep_turn = true;
-            }
-        }
         self.checkpoint();
         self.state.event = Some(event);
         if let Some(role) = m.capture() {
@@ -507,6 +712,8 @@ impl Game {
         }
         self.state.position = next;
         self.state.remaining = remaining;
+        self.state.moved_squares = moved;
+        self.state.handover_fen = handover_fen;
         if self.mode == GameMode::Classic {
             self.state.outcome = crate::classic::outcome(
                 &self.state.position,
@@ -517,6 +724,34 @@ impl Game {
         }
         Ok(None)
     }
+    pub fn end_series(&mut self) -> Result<(), String> {
+        if self.mode != GameMode::Cards || self.state.outcome.is_some() {
+            return Err("Досрочное завершение серии сейчас недоступно".into());
+        }
+        let fen = self
+            .state
+            .handover_fen
+            .as_deref()
+            .ok_or("Сначала сделайте ход по карте")?;
+        let setup = fen
+            .parse::<Fen>()
+            .map_err(|_| "Некорректная позиция".to_string())?
+            .into_setup();
+        let next = from_setup(setup)?;
+        self.checkpoint();
+        self.state.event = Some(HistoryAction {
+            player: player_name(self.state.position.turn()).into(),
+            card: self.state.active,
+            kind: "end_series".into(),
+            label: "Серия завершена досрочно".into(),
+            from: None,
+            to: None,
+            forfeited_moves: self.state.remaining,
+        });
+        self.state.position = next;
+        self.finish_card();
+        Ok(())
+    }
     fn restored_position(&self, role: Role, square: Square) -> Result<Chess, String> {
         let s = &self.state;
         let card = s.active.ok_or("Сначала вытяните карту")?;
@@ -524,6 +759,7 @@ impl Game {
             || !card.rank.can_restore()
             || (role == Role::Queen && card.rank != Rank::K)
             || role == Role::King
+            || (s.new_card_rules() && card.rank == Rank::J && role == Role::Rook)
         {
             return Err("Эта карта не позволяет восстановить выбранную фигуру".into());
         }
@@ -685,6 +921,13 @@ fn role_name(role: Role) -> &'static str {
 mod tests {
     use super::*;
 
+    fn legacy_game() -> Game {
+        let mut game = Game::default();
+        game.state.deck = Deck::default();
+        game.state.black_deck = None;
+        game
+    }
+
     fn force_card(game: &mut Game, rank: Rank) {
         let cards = &mut game.state.deck.draw;
         let index = cards.iter().position(|c| c.rank == rank).unwrap();
@@ -692,7 +935,7 @@ mod tests {
         cards.swap(index, last);
     }
     fn custom(fen: &str, rank: Rank) -> Game {
-        let mut game = Game::default();
+        let mut game = legacy_game();
         game.state.position = fen
             .parse::<Fen>()
             .unwrap()
@@ -704,7 +947,7 @@ mod tests {
     }
     #[test]
     fn card_required_and_four_moves_then_opponent() {
-        let mut game = Game::default();
+        let mut game = legacy_game();
         assert!(game.play("e2e4", false).is_err());
         assert!(game.view().legal_moves.is_empty());
         force_card(&mut game, Rank::Four);
@@ -731,7 +974,13 @@ mod tests {
         game.play("h1h2", false).unwrap();
         let before = game.view().fen;
         let history = game.past.len();
-        assert_eq!(game.play("h2h8", false).unwrap(), Some(2));
+        assert_eq!(
+            game.play("h2h8", false).unwrap(),
+            Some(SeriesConfirmation {
+                forfeited_moves: 2,
+                reason: SeriesEndReason::Check
+            })
+        );
         assert_eq!(game.view().fen, before);
         assert_eq!(game.past.len(), history);
         assert_eq!(game.state.remaining, 3);
@@ -864,7 +1113,7 @@ mod tests {
     }
     #[test]
     fn undo_redo_restore_deck_and_repeated_shuffle_cannot_reroll() {
-        let mut game = Game::default();
+        let mut game = legacy_game();
         game.state.deck.discard = std::mem::take(&mut game.state.deck.draw);
         game.draw_card().unwrap();
         let card = game.state.active;
@@ -885,7 +1134,7 @@ mod tests {
     #[test]
     fn a_face_card_can_save_an_otherwise_mated_king() {
         for rank in [Rank::J, Rank::Three] {
-            let mut game = Game::default();
+            let mut game = legacy_game();
             game.state.position = "rr4k1/8/8/8/8/8/8/K7 w - - 0 1"
                 .parse::<Fen>()
                 .unwrap()
@@ -940,7 +1189,7 @@ mod tests {
     }
     #[test]
     fn discard_owners_and_card_inventory_follow_history_and_reshuffle() {
-        let mut game = Game::default();
+        let mut game = legacy_game();
         for (uci, owner) in [("e2e4", "white"), ("e7e5", "black")] {
             force_card(&mut game, Rank::A);
             game.draw_card().unwrap();
@@ -965,7 +1214,7 @@ mod tests {
     }
     #[test]
     fn timeline_keeps_future_events_when_seeking_and_replaces_them_when_branching() {
-        let mut game = Game::default();
+        let mut game = legacy_game();
         force_card(&mut game, Rank::A);
         game.draw_card().unwrap();
         let first_card = game.state.active;
@@ -1031,7 +1280,13 @@ mod tests {
         assert!(game.view().captured_pieces.is_empty());
 
         let mut game = custom("4k3/8/8/8/8/8/8/4K2R w - - 0 1", Rank::Four);
-        assert_eq!(game.play("h1h8", false).unwrap(), Some(3));
+        assert_eq!(
+            game.play("h1h8", false).unwrap(),
+            Some(SeriesConfirmation {
+                forfeited_moves: 3,
+                reason: SeriesEndReason::Check
+            })
+        );
         assert_eq!(game.view().history.len(), 1);
         game.play("h1h8", true).unwrap();
         assert_eq!(game.view().history.len(), 2);
@@ -1040,7 +1295,7 @@ mod tests {
     }
     #[test]
     fn persisted_game_keeps_captures_history_and_rng_state() {
-        let mut game = Game::default();
+        let mut game = legacy_game();
         for (rank, uci) in [(Rank::A, "e2e4"), (Rank::A, "d7d5"), (Rank::J, "e4d5")] {
             force_card(&mut game, rank);
             game.draw_card().unwrap();
@@ -1401,14 +1656,378 @@ mod classic_tests {
 
     #[test]
     fn old_card_room_without_mode_loads_as_28card() {
-        let game = Game::default();
+        let mut game = Game::default();
+        game.state.deck = Deck::default();
         let mut value = serde_json::to_value(&game).unwrap();
         value.as_object_mut().unwrap().remove("mode");
+        let state = value["state"].as_object_mut().unwrap();
+        for field in ["black_deck", "moved_squares", "handover_fen"] {
+            state.remove(field);
+        }
         let mut loaded: Game = serde_json::from_value(value).unwrap();
         assert_eq!(loaded.view().mode, GameMode::Cards);
+        assert!(loaded.view().player_decks.is_none());
+        assert_eq!(loaded.view().deck_remaining, 28);
         assert!(loaded.view().can_draw);
         assert!(loaded.view().legal_moves.is_empty());
         loaded.draw_card().unwrap();
         assert!(loaded.view().history[0].action.card.is_some());
+    }
+}
+
+#[cfg(test)]
+mod balanced_card_tests {
+    use super::*;
+
+    fn draw(game: &mut Game, rank: Rank) {
+        let color = game.state.position.turn();
+        let cards = &mut game.state.deck_for_mut(color).draw;
+        let index = cards.iter().position(|card| card.rank == rank).unwrap();
+        let last = cards.len() - 1;
+        cards.swap(index, last);
+        game.draw_card().unwrap();
+    }
+
+    fn custom(fen: &str, rank: Rank) -> Game {
+        let mut game = Game::default();
+        game.state.position = fen
+            .parse::<Fen>()
+            .unwrap()
+            .into_position(CastlingMode::Standard)
+            .unwrap();
+        draw(&mut game, rank);
+        game
+    }
+
+    #[test]
+    fn card_statistics_count_captures_and_restart_streak_after_restoration() {
+        let mut game = custom("2r1k3/8/8/2pp4/3p4/4P3/8/4K3 w - - 0 1", Rank::Four);
+        assert!(game.play("e3d4", false).unwrap().is_some());
+        assert!(game.view().classic_stats.unwrap().last_capture.is_none());
+        game.play("e3d4", true).unwrap();
+        let capture = game.view().classic_stats.unwrap().last_capture.unwrap();
+        assert!(capture.first_blood);
+        assert_eq!((capture.kills, capture.streak), (1, 1));
+        draw(&mut game, Rank::J);
+        game.play("e8f8", false).unwrap();
+        draw(&mut game, Rank::Two);
+        game.play("d4c5", true).unwrap();
+        let capture = game.view().classic_stats.unwrap().last_capture.unwrap();
+        assert_eq!((capture.kills, capture.streak), (2, 2));
+        draw(&mut game, Rank::J);
+        game.play("c8c5", false).unwrap();
+        let stats = game.view().classic_stats.unwrap();
+        let pawn = stats
+            .pieces
+            .iter()
+            .find(|piece| piece.start_square == "e3")
+            .unwrap();
+        assert_eq!((pawn.kills, pawn.deaths, pawn.streak), (2, 1, 0));
+        assert!(pawn.square.is_none());
+        let material_before = stats.material.last().unwrap().balance;
+        draw(&mut game, Rank::J);
+        game.restore("p", "e2").unwrap();
+        let stats = game.view().classic_stats.unwrap();
+        let pawn = stats
+            .pieces
+            .iter()
+            .find(|piece| piece.start_square == "e3")
+            .unwrap();
+        assert_eq!((pawn.kills, pawn.deaths, pawn.streak), (2, 1, 0));
+        assert_eq!(pawn.square.as_deref(), Some("e2"));
+        assert_eq!(stats.material.last().unwrap().balance, material_before + 1);
+        assert!(stats.last_capture.is_none());
+        game.undo();
+        assert!(
+            game.view()
+                .classic_stats
+                .unwrap()
+                .pieces
+                .iter()
+                .find(|piece| piece.start_square == "e3")
+                .unwrap()
+                .square
+                .is_none()
+        );
+        game.redo();
+        draw(&mut game, Rank::Q);
+        game.play("c5c4", false).unwrap();
+        draw(&mut game, Rank::A);
+        game.play("e2e4", false).unwrap();
+        game.end_series().unwrap();
+        draw(&mut game, Rank::Q);
+        game.play("c4b4", false).unwrap();
+        draw(&mut game, Rank::K);
+        game.play("e4d5", false).unwrap();
+        let stats = game.view().classic_stats.unwrap();
+        let pawn = stats
+            .pieces
+            .iter()
+            .find(|piece| piece.start_square == "e3")
+            .unwrap();
+        assert_eq!(
+            (pawn.kills, pawn.deaths, pawn.streak, pawn.pawn_distance),
+            (3, 1, 1, 5)
+        );
+        let capture = stats.last_capture.unwrap();
+        assert_eq!(
+            (capture.kills, capture.streak, capture.first_blood),
+            (3, 1, false)
+        );
+        let restored: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_value(restored.view()).unwrap(),
+            serde_json::to_value(game.view()).unwrap()
+        );
+    }
+
+    #[test]
+    fn card_mate_is_recorded_only_after_the_defenders_draw() {
+        let mut game = custom("7k/5Q2/6K1/8/8/8/8/8 w - - 0 1", Rank::J);
+        game.play("f7g7", false).unwrap();
+        assert!(game.state.position.is_checkmate());
+        assert!(
+            !game
+                .view()
+                .classic_stats
+                .unwrap()
+                .pieces
+                .iter()
+                .any(|piece| piece.checkmate)
+        );
+        draw(&mut game, Rank::Two);
+        assert!(game.view().outcome.is_some());
+        assert!(
+            game.view()
+                .classic_stats
+                .unwrap()
+                .pieces
+                .iter()
+                .find(|piece| piece.start_square == "f7")
+                .unwrap()
+                .checkmate
+        );
+        game.undo();
+        assert!(
+            !game
+                .view()
+                .classic_stats
+                .unwrap()
+                .pieces
+                .iter()
+                .any(|piece| piece.checkmate)
+        );
+    }
+
+    #[test]
+    fn separate_decks_and_distinct_pieces_survive_history_and_save() {
+        let mut game = Game::default();
+        let decks = game.view().player_decks.unwrap();
+        for (deck, suits) in [
+            (decks.white, [Suit::Hearts, Suit::Diamonds]),
+            (decks.black, [Suit::Clubs, Suit::Spades]),
+        ] {
+            assert_eq!(deck.deck_remaining, 14);
+            for rank in [
+                Rank::A,
+                Rank::Two,
+                Rank::Three,
+                Rank::Four,
+                Rank::J,
+                Rank::Q,
+                Rank::K,
+            ] {
+                for suit in suits {
+                    assert_eq!(
+                        deck.remaining_cards
+                            .iter()
+                            .filter(|card| card.rank == rank && card.suit == suit)
+                            .count(),
+                        1
+                    );
+                }
+            }
+        }
+        draw(&mut game, Rank::Four);
+        game.play("g1f3", false).unwrap();
+        assert!(!game.view().legal_moves.contains(&"f3g1".into()));
+        assert!(game.play("f3g1", false).is_err());
+        assert_eq!(game.view().moved_squares, vec!["f3"]);
+        let mut game: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        assert!(game.play("f3g1", false).is_err());
+        game.undo();
+        assert!(game.view().moved_squares.is_empty());
+        game.redo();
+        assert_eq!(game.view().moved_squares, vec!["f3"]);
+        for uci in ["b1c3", "e2e4", "d2d4"] {
+            game.play(uci, false).unwrap();
+        }
+        let decks = game.view().player_decks.unwrap();
+        assert_eq!(
+            (decks.white.deck_remaining, decks.white.discard_count),
+            (13, 1)
+        );
+        assert_eq!(
+            (decks.black.deck_remaining, decks.black.discard_count),
+            (14, 0)
+        );
+        draw(&mut game, Rank::A);
+        assert_eq!(game.view().moves_remaining, 2);
+        game.play("g8f6", false).unwrap();
+        assert!(game.play("b8c6", false).is_err());
+        assert!(
+            game.view()
+                .legal_moves
+                .iter()
+                .all(|uci| uci.starts_with("f6"))
+        );
+        game.play("f6g8", false).unwrap();
+        assert_eq!(game.state.position.turn(), Color::White);
+        assert_eq!(game.view().player_decks.unwrap().black.discard_count, 1);
+    }
+
+    #[test]
+    fn capture_and_check_end_series_with_confirmation() {
+        for (fen, uci, reason) in [
+            (
+                "4k3/8/8/8/8/8/p7/R3K3 w - - 0 1",
+                "a1a2",
+                SeriesEndReason::Capture,
+            ),
+            (
+                "4k3/8/8/8/8/8/8/4K2R w - - 0 1",
+                "h1h8",
+                SeriesEndReason::Check,
+            ),
+        ] {
+            let mut game = custom(fen, Rank::Four);
+            let before = game.view().fen;
+            assert_eq!(
+                game.play(uci, false).unwrap(),
+                Some(SeriesConfirmation {
+                    forfeited_moves: 3,
+                    reason
+                })
+            );
+            assert_eq!(game.view().fen, before);
+            assert!(game.play(uci, true).unwrap().is_none());
+            assert!(game.view().can_draw);
+            assert_eq!(game.state.position.turn(), Color::Black);
+            assert_eq!(
+                game.view().history.last().unwrap().action.forfeited_moves,
+                3
+            );
+            assert_eq!(game.view().player_decks.unwrap().white.discard_count, 1);
+        }
+    }
+
+    #[test]
+    fn face_cards_have_distinct_restoration_limits() {
+        for (rank, allowed) in [(Rank::J, "pnb"), (Rank::Q, "pnbr"), (Rank::K, "pnbrq")] {
+            let mut game = custom("4k3/8/8/8/8/8/8/4K3 w - - 0 1", rank);
+            game.state.captured = [
+                Role::Pawn,
+                Role::Knight,
+                Role::Bishop,
+                Role::Rook,
+                Role::Queen,
+                Role::King,
+            ]
+            .map(|role| Piece {
+                color: Color::White,
+                role,
+            })
+            .to_vec();
+            for (role, square) in [
+                ("p", "a2"),
+                ("n", "b1"),
+                ("b", "c1"),
+                ("r", "a1"),
+                ("q", "d1"),
+                ("k", "e1"),
+            ] {
+                let mut candidate = game.clone();
+                assert_eq!(
+                    candidate.restore(role, square).is_ok(),
+                    allowed.contains(role)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn castling_consumes_both_pieces_for_number_cards() {
+        let mut game = custom("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", Rank::Four);
+        game.play("e1g1", false).unwrap();
+        assert_eq!(game.view().moved_squares, vec!["g1", "f1"]);
+        assert!(
+            game.view()
+                .legal_moves
+                .iter()
+                .all(|uci| uci.starts_with("a1"))
+        );
+    }
+
+    #[test]
+    fn early_end_preserves_en_passant_and_history() {
+        let mut game = custom("4k3/8/8/8/3p4/8/4P3/4K3 w - - 0 1", Rank::Two);
+        assert!(game.end_series().is_err());
+        game.play("e2e4", false).unwrap();
+        assert!(game.view().can_end_series);
+        game.end_series().unwrap();
+        assert_eq!(game.state.position.turn(), Color::Black);
+        game.undo();
+        assert!(game.view().can_end_series);
+        game.redo();
+        draw(&mut game, Rank::J);
+        assert!(game.view().legal_moves.contains(&"d4e3".into()));
+    }
+
+    #[test]
+    fn no_eligible_piece_automatically_ends_card() {
+        let mut game = custom("4k3/8/8/8/8/8/8/4K3 w - - 0 1", Rank::Four);
+        game.play("e1d1", false).unwrap();
+        assert!(game.view().can_draw);
+        assert_eq!(game.state.position.turn(), Color::Black);
+    }
+
+    #[test]
+    fn independent_deck_recycling_keeps_other_players_discard() {
+        let mut game = Game::default();
+        for color in [Color::White, Color::Black] {
+            let deck = game.state.deck_for_mut(color);
+            let cards = if color == Color::White {
+                std::mem::take(&mut deck.draw)
+            } else {
+                vec![deck.draw.pop().unwrap()]
+            };
+            deck.discard.extend(cards.iter().copied());
+            game.state
+                .discarded
+                .extend(cards.into_iter().map(|card| DiscardedCard {
+                    card,
+                    player: player_name(color).into(),
+                }));
+        }
+        game.draw_card().unwrap();
+        let decks = game.view().player_decks.unwrap();
+        assert_eq!(
+            (
+                decks.white.deck_remaining,
+                decks.white.discard_count,
+                decks.white.shuffle_count
+            ),
+            (13, 0, 1)
+        );
+        assert_eq!(
+            (
+                decks.black.deck_remaining,
+                decks.black.discard_count,
+                decks.black.shuffle_count
+            ),
+            (13, 1, 0)
+        );
+        assert_eq!(game.view().discarded_cards.len(), 1);
+        assert_eq!(game.view().discarded_cards[0].player, "black");
     }
 }

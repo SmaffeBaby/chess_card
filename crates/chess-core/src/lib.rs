@@ -3,7 +3,7 @@ pub mod cards;
 mod classic;
 mod classic_stats;
 mod game;
-pub use game::{Game, GameView};
+pub use game::{Game, GameView, SeriesConfirmation, SeriesEndReason};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GameMode {
