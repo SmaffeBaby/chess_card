@@ -54,7 +54,7 @@ export function MoveHistory({ entries, currentIndex, lastIndex, reviewing, disab
                 {entry.kind === 'draw' && card && suit ? <span className="flex items-center justify-between gap-2 font-medium">
                   <span>{number + 1}. {entry.player === 'white' ? 'Белые' : 'Чёрные'}</span>
                   <span aria-label={`${card.rank} ${suit.name}`} className={suit.red ? 'text-[#b43f43]' : ''}>{card.rank} {suit.symbol}</span>
-                </span> : <span className={entry.card ? "block pl-2" : "block"}>{!entry.card && <span className="mr-2 font-medium opacity-70">{Math.ceil(entry.index / 2)}{entry.player === 'white' ? '.' : '…'}</span>}{entry.label}{entry.forfeited_moves > 0 && <span className="mt-1 block text-xs text-[#a32626]">Сгорело ходов: {entry.forfeited_moves}</span>}</span>}
+                </span> : <span className={entry.card ? "block pl-2" : "block"}>{entry.kind === 'move' && !entry.card && <span className="mr-2 font-medium opacity-70">{Math.ceil(entry.index / 2)}{entry.player === 'white' ? '.' : '…'}</span>}{entry.label}{entry.forfeited_moves > 0 && <span className="mt-1 block text-xs text-[#a32626]">Сгорело ходов: {entry.forfeited_moves}</span>}</span>}
               </button>;
             })}
           </div>;

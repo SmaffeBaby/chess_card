@@ -490,15 +490,16 @@ async fn handle(
     } else {
         "black"
     };
+    let resigning = matches!(command, ClientMessage::Resign);
     let reason = if preview.is_some() {
         Some("Вернитесь к последней позиции, чтобы продолжить игру")
     } else if room.white_id.is_none() || room.black_id.is_none() {
         Some("Дождитесь, пока друг присоединится к игре")
     } else if room.finished {
         Some("Партия завершена")
-    } else if room.takeback_requested_by.is_some() {
+    } else if room.takeback_requested_by.is_some() && !resigning {
         Some("Сначала решите вопрос о возврате хода")
-    } else if color != turn {
+    } else if color != turn && !resigning {
         Some("Сейчас ход соперника")
     } else if revision != room.revision {
         Some("Позиция уже изменилась. Повторите действие.")
@@ -511,6 +512,7 @@ async fn handle(
         return snapshot(socket, state, id, user, preview).await;
     }
     let result = match command {
+        ClientMessage::Resign => game.resign(color),
         ClientMessage::DrawCard => game.draw_card(),
         ClientMessage::Restore { role, square } => game.restore(&role, &square),
         ClientMessage::Move { uci, confirm_check } => match game.play(&uci, confirm_check) {

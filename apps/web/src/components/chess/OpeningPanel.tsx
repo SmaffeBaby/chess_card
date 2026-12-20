@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { ArrowRight, BookOpen, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Eye, X } from 'lucide-react';
+import { ArrowRight, BookOpen, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Eye, Star, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { OpeningLibraryDialog } from '@/components/chess/OpeningLibraryDialog';
+import { FavoriteOpeningButton } from '@/components/chess/FavoriteOpeningButton';
 import { blackOpeningSuggestions, openingFamily, openingMoveFrom, openingSuggestions, openingTitle } from '@/utils/openings';
 import type { OpeningLine, OpeningMatch } from '@/utils/openings';
 import type { useOpeningBook } from '@/composables/useOpeningBook';
+import { useOpeningFavorites } from '@/composables/useOpeningFavorites';
 
 interface OpeningPanelProps {
   book: ReturnType<typeof useOpeningBook>;
@@ -14,24 +16,25 @@ interface OpeningPanelProps {
   onClearSquare: () => void;
 }
 
-function SuggestionList({ title, matches, square, preferBlack, onSelect }: { title: string; matches: OpeningMatch[]; square?: string; preferBlack?: boolean; onSelect: (line: OpeningLine) => void }) {
+function SuggestionList({ title, matches, square, preferBlack, onSelect, favorites }: { title: string; matches: OpeningMatch[]; square?: string; preferBlack?: boolean; onSelect: (line: OpeningLine) => void; favorites: ReturnType<typeof useOpeningFavorites> }) {
   if (!matches.length) return null;
   return <div>
     <h3 className="mb-1.5 text-sm font-medium">{title}</h3>
     <ul className="divide-y divide-border">
       {matches.map(({ line, ply }) => {
         const squarePly = square ? openingMoveFrom(line, square, ply) : -1;
-        return <li key={line.name}><button type="button" onClick={() => onSelect(line)} className="group flex w-full items-center gap-2 rounded-lg py-2.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary">
+        return <li key={line.name} className="flex items-center gap-1"><button type="button" onClick={() => onSelect(line)} className="group flex min-w-0 flex-1 items-center gap-2 rounded-lg py-2.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary">
           <span className="min-w-0 flex-1"><span className="block text-sm font-medium leading-snug">{openingTitle(line.name)}</span><span className="mt-0.5 block font-mono text-xs opacity-55">{line.eco} · {preferBlack ? 'Ответ' : 'Далее'} {line.san[ply]}</span>{squarePly > ply && <span className="mt-1 block font-mono text-xs font-medium text-primary">{square} → {line.uci[squarePly].slice(2, 4)} · {Math.floor(squarePly / 2) + 1}{squarePly % 2 ? '…' : '.'}{line.san[squarePly]}</span>}</span>
           <ArrowRight size={15} className="shrink-0 text-primary opacity-55 group-hover:opacity-100" />
-        </button></li>;
+        </button><FavoriteOpeningButton name={line.name} favorites={favorites} /></li>;
       })}
     </ul>
   </div>;
 }
 
 export function OpeningPanel({ book, canAct, whiteTurn, onMove, onClearSquare }: OpeningPanelProps) {
-  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState<'library' | 'favorites' | null>(null);
+  const favorites = useOpeningFavorites();
   const { current, selected, next, suggestions, index, preview, selectedSquare, squareMatches, preferBlack } = book;
   const line = preview?.line ?? selected?.line;
   const direct = selectedSquare ? squareMatches.filter(match => match.line.uci[match.ply].startsWith(selectedSquare)) : [];
@@ -45,14 +48,18 @@ export function OpeningPanel({ book, canAct, whiteTurn, onMove, onClearSquare }:
   return <section aria-label="Дебюты" className="mb-4 space-y-4 rounded-2xl border border-border bg-white/40 p-4 sm:p-5">
     <div className="flex items-center justify-between gap-2">
       <h2 className="flex items-center gap-2 text-lg font-semibold"><BookOpen size={19} className="text-primary" /> Дебюты</h2>
-      <Button variant="outline" size="sm" disabled={!index} onClick={() => setLibraryOpen(true)}>Библиотека</Button>
+      <div className="flex items-center gap-1">
+        <Button variant="outline" size="sm" disabled={!index} aria-label={`Избранные дебюты (${favorites.names.length})`} title="Избранное" onClick={() => setLibraryOpen('favorites')}><Star size={15} fill={favorites.names.length ? 'currentColor' : 'none'} />{favorites.names.length > 0 && <span>{favorites.names.length}</span>}</Button>
+        <Button variant="outline" size="sm" disabled={!index} onClick={() => setLibraryOpen('library')}>Библиотека</Button>
+      </div>
     </div>
+    {favorites.error && <div className="flex items-center gap-2 text-xs text-[#a32626]"><p role="alert" className="min-w-0 flex-1">{favorites.error}</p>{favorites.account && !favorites.ready && <Button variant="outline" size="sm" onClick={favorites.retry}>Повторить</Button>}</div>}
     {book.error ? <div className="space-y-2"><p role="alert" className="text-sm opacity-65">Не удалось загрузить дебюты.</p><Button variant="outline" size="sm" onClick={book.retry}>Повторить</Button></div> : !index ? <p role="status" className="text-sm opacity-65">Загружаем библиотеку…</p> : <>
-      {!preview && current && <div className="rounded-xl bg-muted px-3 py-2.5"><p className="text-xs opacity-65">Текущий дебют · {current.eco}</p><p className="mt-1 text-sm font-semibold leading-snug">{openingTitle(current.name)}</p></div>}
+      {!preview && current && <div className="flex items-center justify-between gap-2 rounded-xl bg-muted px-3 py-2.5"><div><p className="text-xs opacity-65">Текущий дебют · {current.eco}</p><p className="mt-1 text-sm font-semibold leading-snug">{openingTitle(current.name)}</p></div><FavoriteOpeningButton name={current.name} favorites={favorites} /></div>}
       {selected && line && <div className="space-y-3 rounded-xl border border-[#8da694] bg-[#edf1e8] p-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0"><p className="text-xs font-medium text-primary">Выбранный вариант · {line.eco}</p><h3 className="mt-1 text-sm font-semibold leading-snug">{openingTitle(line.name)}</h3></div>
-          <button type="button" aria-label="Отменить выбор дебюта" className="shrink-0 rounded-md p-1 opacity-65 hover:bg-white focus-visible:outline-2 focus-visible:outline-primary" onClick={book.clear}><X size={16} /></button>
+          <div className="flex shrink-0 items-center"><FavoriteOpeningButton name={line.name} favorites={favorites} /><button type="button" aria-label="Отменить выбор дебюта" className="shrink-0 rounded-md p-1 opacity-65 hover:bg-white focus-visible:outline-2 focus-visible:outline-primary" onClick={book.clear}><X size={16} /></button></div>
         </div>
         <div className="flex flex-wrap gap-x-1.5 gap-y-1 font-mono text-xs leading-relaxed" aria-label="Последовательность ходов">
           {line.san.map((san, ply) => {
@@ -87,12 +94,12 @@ export function OpeningPanel({ book, canAct, whiteTurn, onMove, onClearSquare }:
           <span>Ходы с клетки <span className="font-mono">{selectedSquare}</span></span>
           <button type="button" aria-label="Снять фильтр по фигуре" onClick={onClearSquare} className="rounded p-1 hover:bg-background focus-visible:outline-2 focus-visible:outline-primary"><X size={15} /></button>
         </div>
-        <SuggestionList title={`Начинаются с ${selectedSquare}`} matches={preferBlack ? blackOpeningSuggestions(direct, 3) : openingSuggestions(direct, current, 3)} square={selectedSquare} preferBlack={preferBlack} onSelect={book.select} />
-        <SuggestionList title={`Ход с ${selectedSquare} позднее`} matches={laterPreview} square={selectedSquare} preferBlack={preferBlack} onSelect={book.select} />
+        <SuggestionList title={`Начинаются с ${selectedSquare}`} matches={preferBlack ? blackOpeningSuggestions(direct, 3) : openingSuggestions(direct, current, 3)} square={selectedSquare} preferBlack={preferBlack} onSelect={book.select} favorites={favorites} />
+        <SuggestionList title={`Ход с ${selectedSquare} позднее`} matches={laterPreview} square={selectedSquare} preferBlack={preferBlack} onSelect={book.select} favorites={favorites} />
         {squareMatches.length === 0 && <p className="text-sm opacity-65">Нет подходящих вариантов для этой фигуры из текущей позиции.</p>}
-        {squareMatches.length > 0 && <Button variant="outline" size="sm" className="w-full" onClick={() => setLibraryOpen(true)}>Все подходящие · {squareMatches.length}</Button>}
-      </> : suggestions.length > 0 ? <SuggestionList title={preferBlack ? 'Защиты и ответы чёрных' : 'Доступные продолжения'} matches={suggestions} preferBlack={preferBlack} onSelect={book.select} /> : !selected && <p className="text-sm opacity-65">В этой позиции нет продолжений из дебютной библиотеки.</p>)}
+        {squareMatches.length > 0 && <Button variant="outline" size="sm" className="w-full" onClick={() => setLibraryOpen('library')}>Все подходящие · {squareMatches.length}</Button>}
+      </> : suggestions.length > 0 ? <SuggestionList title={preferBlack ? 'Защиты и ответы чёрных' : 'Доступные продолжения'} matches={suggestions} preferBlack={preferBlack} onSelect={book.select} favorites={favorites} /> : !selected && <p className="text-sm opacity-65">В этой позиции нет продолжений из дебютной библиотеки.</p>)}
     </>}
-    {libraryOpen && index && <OpeningLibraryDialog index={index} compatible={book.compatible} squareMatches={book.squareMatches} selectedSquare={selectedSquare} preferBlack={preferBlack} selectedName={selected?.line.name} onClose={() => setLibraryOpen(false)} onSelect={line => { book.select(line); setLibraryOpen(false); }} />}
+    {libraryOpen && index && <OpeningLibraryDialog index={index} compatible={book.compatible} squareMatches={book.squareMatches} selectedSquare={selectedSquare} preferBlack={preferBlack} selectedName={selected?.line.name} favorites={favorites} initialFavorites={libraryOpen === 'favorites'} onClose={() => setLibraryOpen(null)} onSelect={line => { book.select(line); setLibraryOpen(null); }} />}
   </section>;
 }

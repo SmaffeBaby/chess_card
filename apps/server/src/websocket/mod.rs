@@ -85,6 +85,13 @@ async fn session(mut socket: WebSocket, state: AppState, mode: GameMode) {
                     board.reset();
                     position_message(&board)
                 }
+                Ok(ClientMessage::Resign) => {
+                    let mut board = state.games.games.get_mut(&id).unwrap();
+                    match board.resign_current() {
+                        Ok(()) => position_message(&board),
+                        Err(message) => ServerMessage::Error { message },
+                    }
+                }
                 Ok(ClientMessage::Ping) => ServerMessage::Pong,
                 Ok(ClientMessage::Seek { index }) => {
                     let mut board = state.games.games.get_mut(&id).unwrap();

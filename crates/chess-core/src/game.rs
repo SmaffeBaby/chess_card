@@ -213,6 +213,34 @@ impl Game {
         *self = Self::new(self.mode);
     }
 
+    pub fn resign_current(&mut self) -> Result<(), String> {
+        self.resign(player_name(self.state.position.turn()))
+    }
+
+    pub fn resign(&mut self, player: &str) -> Result<(), String> {
+        if self.state.outcome.is_some() {
+            return Err("Партия завершена".into());
+        }
+        let (label, outcome) = match player {
+            "white" => ("Белые сдались", "Белые сдались. Победили чёрные."),
+            "black" => ("Чёрные сдались", "Чёрные сдались. Победили белые."),
+            _ => return Err("Неизвестный цвет игрока".into()),
+        };
+        self.checkpoint();
+        self.state.event = Some(HistoryAction {
+            player: player.into(),
+            card: None,
+            kind: "resign".into(),
+            label: label.into(),
+            from: None,
+            to: None,
+            forfeited_moves: 0,
+        });
+        self.state.outcome = Some(outcome.into());
+        self.finish_card();
+        Ok(())
+    }
+
     fn checkpoint(&mut self) {
         self.past.push(self.state.clone());
         self.future.clear();
@@ -1066,6 +1094,47 @@ mod tests {
 #[cfg(test)]
 mod classic_tests {
     use super::*;
+
+    #[test]
+    fn resignation_finishes_both_modes_and_preserves_history() {
+        let mut game = Game::new(GameMode::Classic);
+        let initial = game.view().fen;
+        game.resign("black").unwrap();
+        let view = game.view();
+        assert_eq!(view.fen, initial);
+        assert_eq!(
+            view.outcome.as_deref(),
+            Some("Чёрные сдались. Победили белые.")
+        );
+        assert!(view.legal_moves.is_empty());
+        assert_eq!(view.history[0].action.kind, "resign");
+        assert_eq!(view.history[0].action.player, "black");
+        assert!(game.resign("white").is_err());
+        assert!(game.play("e2e4", false).is_err());
+        let saved = serde_json::to_string(&game).unwrap();
+        let mut restored: Game = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.view().outcome, view.outcome);
+        restored.undo();
+        assert!(restored.view().outcome.is_none());
+        restored.redo();
+        assert_eq!(restored.view().outcome, view.outcome);
+
+        let mut card_game = Game::new(GameMode::Cards);
+        card_game.draw_card().unwrap();
+        assert!(card_game.view().active_card.is_some());
+        card_game.resign_current().unwrap();
+        let view = card_game.view();
+        assert_eq!(
+            view.outcome.as_deref(),
+            Some("Белые сдались. Победили чёрные.")
+        );
+        assert!(view.active_card.is_none());
+        assert_eq!(view.discard_count, 1);
+        assert!(!view.can_draw);
+        card_game.undo();
+        assert!(card_game.view().active_card.is_some());
+        assert!(card_game.view().outcome.is_none());
+    }
 
     #[test]
     fn black_tactics_are_only_added_to_training_view() {

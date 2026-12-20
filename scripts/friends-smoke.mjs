@@ -19,6 +19,10 @@ const fixtures=[];const sockets=[];let success=false;
 const timeout=setTimeout(()=>{console.error('Friends integration timeout');process.exit(1)},180000);
 function sql(query){return execFileSync('docker',['exec','-i','chess-supabase-db','psql','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1','-At'],{input:query,encoding:'utf8',stdio:['pipe','pipe','pipe']}).trim();}
 async function api(path,user,method='GET',body){const response=await fetch(base+'/api/rooms'+path,{method,headers:{...(user?{Authorization:`Bearer ${user.token}`} : {}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});return {status:response.status,data:await response.json()};}
+async function favoriteApi(user, method='GET', query='', body){
+ const response=await fetch('http://127.0.0.1:8000/rest/v1/opening_favorites'+query,{method,headers:{apikey:env.SUPABASE_PUBLISHABLE_KEY,Authorization:`Bearer ${user.token}`,'Content-Type':'application/json',Prefer:'resolution=ignore-duplicates,return=representation'},body:body?JSON.stringify(body):undefined});
+ return {status:response.status,data:await response.json().catch(()=>null)};
+}
 class Client {
  constructor(room,user){
   this.queue=[];this.waiters=[];this.latest=null;
@@ -44,6 +48,16 @@ try {
  sql(`begin; update auth.users set email_confirmed_at=now() where id in (${ids}); delete from chess_private.registration_notifications where user_id in (${ids}); commit;`);
  for(const fixture of fixtures){const response=await fetch(authBase+'/token?grant_type=password',{method:'POST',headers:{apikey:env.SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},body:JSON.stringify({email:fixture.email,password:fixture.password})});assert.equal(response.status,200);fixture.token=(await response.json()).access_token;}
  const [alice,bob,eve]=fixtures;
+ const favorite={user_id:alice.id,opening_name:'Italian Game'};
+ const conflict='?on_conflict=user_id,opening_name';
+ assert((await favoriteApi(alice,'POST',conflict,favorite)).status<300);
+ assert((await favoriteApi(alice,'POST',conflict,favorite)).status<300);
+ assert.equal((await favoriteApi(alice)).data.length,1);
+ assert.deepEqual((await favoriteApi(bob)).data,[]);
+ assert((await favoriteApi(bob,'POST',conflict,favorite)).status>=400);
+ assert.deepEqual((await favoriteApi(bob,'DELETE',`?user_id=eq.${alice.id}`)).data,[]);
+ assert.equal((await favoriteApi(alice)).data[0].opening_name,'Italian Game');
+ console.log('Favorites: account persistence, idempotent save and private access OK');
  assert.equal((await api('',null)).status,401,'rooms require authentication');
  const created=await api('',alice,'POST',{color:'white'});assert.equal(created.status,200);const room=created.data;assert.equal(room.your_color,'white');assert.equal(room.mode,'28card');assert(room.waiting);
  const a=new Client(room.id,alice);await position(a);assert(!a.latest.room.can_act);
@@ -133,13 +147,39 @@ try {
  assert.equal(classicA.latest.history_length,2);assert(classicA.latest.history.every(entry=>entry.card===null));
  assert((await api('',alice)).data.some(r=>r.id===classic.id&&r.mode==='classic'));
  const classicFen=classicA.latest.fen;
+ classicA.send({type:'request_takeback'});await Promise.all([position(classicA),position(classicB)]);
+ assert.equal(classicB.latest.room.takeback_requested_by,'white');
+ classicB.send({type:'resign'});await Promise.all([position(classicA),position(classicB)]);
+ for(const client of [classicA,classicB]){
+  assert.equal(client.latest.fen,classicFen);
+  assert.match(client.latest.outcome,/Чёрные сдались\. Победили белые/);
+  assert(client.latest.room.finished);
+  assert(!client.latest.room.can_act && !client.latest.room.can_request_takeback);
+  assert.equal(client.latest.room.takeback_requested_by,null);
+  assert.equal(client.latest.history.at(-1).kind,'resign');
+ }
+ await rejected(classicA,{type:'move',uci:'d2d4'});
+ await rejected(classicB,{type:'resign'});
+ assert(!(await api('',alice)).data.some(r=>r.id===classic.id));
+ const cardResign=(await api('',alice,'POST',{color:'black',mode:'28card'})).data;
+ const cardResignA=new Client(cardResign.id,alice);await position(cardResignA);
+ await rejected(cardResignA,{type:'resign'});
+ await api(`/${cardResign.id}/join`,bob,'POST');await position(cardResignA);
+ cardResignA.send({type:'resign'});await position(cardResignA);
+ assert(cardResignA.latest.room.finished);
+ assert.match(cardResignA.latest.outcome,/Чёрные сдались\. Победили белые/);
+ cardResignA.close();
  classicA.close();classicB.close();
  a.close();b.close();
  console.log('Friends: classic and card modes, side choices and multiple active games OK; checking restart');
  execFileSync('docker',['compose','restart','server'],{stdio:'pipe'});
  for(let attempt=0;attempt<60;attempt++){try{if((await fetch(base+'/api/health')).ok)break}catch{}await new Promise(r=>setTimeout(r,1000));}
  const rejoined=new Client(room.id,bob);await position(rejoined);assert.equal(rejoined.latest.fen,saved.fen);assert.deepEqual(rejoined.latest.active_card,saved.active);assert.equal(rejoined.latest.moves_remaining,saved.remaining);assert.equal(rejoined.latest.history_length,saved.history);rejoined.close();
- const classicRejoined=new Client(classic.id,alice);await position(classicRejoined);assert.equal(classicRejoined.latest.fen,classicFen);assert.equal(classicRejoined.latest.mode,'classic');assert.equal(classicRejoined.latest.history_length,2);classicRejoined.close();
+ const classicRejoined=new Client(classic.id,alice);await position(classicRejoined);assert.equal(classicRejoined.latest.fen,classicFen);assert.equal(classicRejoined.latest.mode,'classic');assert.equal(classicRejoined.latest.history_length,3);assert(classicRejoined.latest.room.finished);assert.match(classicRejoined.latest.outcome,/Чёрные сдались/);classicRejoined.close();
+ assert.equal((await favoriteApi(alice)).data[0].opening_name,'Italian Game');
+ assert.equal((await favoriteApi(alice,'DELETE','?opening_name=eq.Italian%20Game')).data.length,1);
+ assert.deepEqual((await favoriteApi(alice)).data,[]);
+ console.log('Friends: resignation in both modes and favorite removal OK');
  if(process.argv.includes('--keep'))writeFileSync('/tmp/chess-friend-fixtures.json',JSON.stringify({users:fixtures,rooms:{main:room.id,black:black.id,random:random.id}}),{mode:0o600});
  console.log('Friends: side choice, unique IDs, multiple rooms, authenticated seats, turn/revision protection, synchronized moves, private history and persistence across server restart OK');
  success=true;

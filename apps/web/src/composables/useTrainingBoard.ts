@@ -149,6 +149,7 @@ export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
     drawCard: () => (!roomId || position.room?.can_act) && send({ type: 'draw_card' }),
     requestTakeback: () => send({ type: 'request_takeback' }),
     cancelTakeback: () => send({ type: 'cancel_takeback' }),
+    resign: () => send({ type: 'resign' }),
     respondTakeback: (accept: boolean) => send({ type: 'respond_takeback', accept }),
     undo: () => roomId ? seek(Math.max(0, position.history_index - 1)) : send({ type: 'undo' }),
     redo: () => roomId ? seek(Math.min(position.history_length, position.history_index + 1)) : send({ type: 'redo' }),

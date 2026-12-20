@@ -13,6 +13,7 @@ pub enum ClientMessage {
         square: String,
     },
     Reset,
+    Resign,
     Undo,
     Redo,
     Seek {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft } from 'lucide-react';
 import { NavLink } from '@/components/ui/NavLink';
@@ -14,6 +14,7 @@ import { RestorePieces } from '@/components/chess/RestorePieces';
 import { GAME_MODES } from '@/constants/modes';
 import type { GameMode } from '@/types/training';
 import { PromotionDialog } from '@/components/chess/PromotionDialog';
+import { ResignDialog } from '@/components/chess/ResignDialog';
 import { CheckMoveDialog } from '@/components/chess/CheckMoveDialog';
 import { TrainingChessboard } from '@/components/chess/TrainingChessboard';
 import { useTrainingBoard } from '@/composables/useTrainingBoard';
@@ -23,6 +24,7 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
   const board = useTrainingBoard(roomId, mode);
   const openingBook = useOpeningBook(board.position, board.selectedSquare, !roomId);
   const [tacticalHint, setTacticalHint] = useState<{ fen: string; uci: string } | null>(null);
+  const [resignOpen, setResignOpen] = useState(false);
   const preview = openingBook.preview;
   const cardMode = board.position.mode === '28card';
   const room = board.position.room ?? initialRoom;
@@ -34,6 +36,10 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
   const whiteTurn = board.fen.split(' ')[1] === 'w';
   const turnText = whiteTurn ? 'Ход белых' : 'Ход чёрных';
   const gameFinished = !board.reviewing && (room?.finished || board.position.outcome);
+  const canResign = board.connected && !board.pending && !preview && !board.reviewing
+    && !board.position.outcome && !room?.finished && (!roomId || (!!room?.your_color && !room.waiting));
+  const resignColor = room?.your_color ?? (whiteTurn ? 'white' : 'black');
+  useEffect(() => { if (!canResign) setResignOpen(false); }, [canResign]);
   const tactics = board.position.tactical_moves;
   const showTactics = openingBook.preferBlack && board.connected && !preview && !gameFinished;
   const activeTactic = showTactics && tacticalHint?.fen === board.fen
@@ -90,6 +96,7 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
           connected={board.connected} pending={board.pending || !!preview} allowReset={!roomId}
           canUndo={board.canUndo} canRedo={board.canRedo}
           takeback={roomId ? { enabled: !!board.position.room?.can_request_takeback && !board.reviewing, request: board.requestTakeback } : undefined}
+          resign={!room?.finished && !board.position.outcome ? { enabled: canResign, request: () => setResignOpen(true) } : undefined}
           onUndo={board.undo} onRedo={board.redo} onReset={board.reset}
         />
         {requester && <section aria-label="Возврат хода" className="mb-3 rounded-xl border border-border bg-muted p-3">
@@ -121,5 +128,6 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
     </div>
     {board.promotionMoves.length > 0 && <PromotionDialog moves={board.promotionMoves} whiteTurn={whiteTurn} onSelect={board.promote} onCancel={board.cancelPromotion} />}
     {board.confirmation && <CheckMoveDialog forfeitedMoves={board.confirmation.forfeited_moves} onConfirm={board.confirmMove} onCancel={board.cancelMove} />}
+    {resignOpen && canResign && <ResignDialog color={resignColor} onCancel={() => setResignOpen(false)} onConfirm={() => { board.resign(); setResignOpen(false); }} />}
   </main>;
 }
