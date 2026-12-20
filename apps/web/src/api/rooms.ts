@@ -1,6 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import type { ColorChoice, RoomInfo } from '@/types/rooms';
-import type { TrainingCommand } from '@/types/training';
+import type { GameMode, TrainingCommand } from '@/types/training';
 import type { TrainingHandlers } from '@/api/training';
 
 async function token() {
@@ -19,7 +19,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
   return result as T;
 }
 export const listRooms = () => request<RoomInfo[]>('');
-export const createRoom = (color: ColorChoice) => request<RoomInfo>('', 'POST', { color });
+export const createRoom = (color: ColorChoice, mode: GameMode = '28card') => request<RoomInfo>('', 'POST', { color, mode });
 export const getRoom = (id: string) => request<RoomInfo>(`/${id}`);
 export const joinRoom = (id: string) => request<RoomInfo>(`/${id}/join`, 'POST');
 

@@ -56,6 +56,7 @@ pub struct FriendRoom {
     pub white_name: Option<String>,
     pub black_name: Option<String>,
     pub state: String,
+    pub mode: String,
     pub revision: i64,
     pub finished: bool,
     pub takeback_requested_by: Option<String>,
@@ -64,7 +65,7 @@ pub struct FriendRoom {
 const ROOM_COLUMNS: &str = "id::text, creator_id::text, white_id::text, black_id::text, \
  (select display_name from public.profiles where profiles.id=friend_games.white_id) as white_name, \
  (select display_name from public.profiles where profiles.id=friend_games.black_id) as black_name, \
- state::text, revision, finished, takeback_requested_by, to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as updated_at";
+ state::text, coalesce(state->>'mode', '28card') as mode, revision, finished, takeback_requested_by, to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as updated_at";
 
 pub async fn create_friend_room(
     pool: &Pool,

@@ -13,14 +13,18 @@ interface TrainingChessboardProps {
   captureMoves: string[];
   highlightedSquares: string[];
   restoreSquares: string[];
+  castlingRookSquares: string[];
   checkedKing: string | null;
   onSelectSquare: (square: string) => void;
   onSelectionChange: (square: string | null) => void;
   onMove: (source: string, target: string) => boolean;
 }
 
-export function TrainingChessboard({ fen, orientation = 'white', connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, highlightedSquares, restoreSquares, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
+export function TrainingChessboard({ fen, orientation = 'white', connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, highlightedSquares, restoreSquares, castlingRookSquares, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
   const squareStyles = getSquareStyles(selectedSquare, legalMoves, dangerMoves, checkedKing, captureMoves, highlightedSquares);
+  for (const square of castlingRookSquares) {
+    squareStyles[square] = { ...squareStyles[square], boxShadow: 'inset 0 0 0 4px #496657', backgroundColor: '#c4ca77' };
+  }
   return <div className="overflow-hidden rounded-lg border-4 border-[#243c30] sm:rounded-xl sm:border-8 shadow-xl">
     <Chessboard options={{
       position: fen,

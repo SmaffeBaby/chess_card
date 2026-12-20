@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check, Copy, Hash } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { GAME_MODES } from '@/constants/modes';
 import type { RoomInfo } from '@/types/rooms';
 
 type CopyTarget = 'invite' | 'id';
@@ -25,7 +26,7 @@ export function RoomBanner({ room, connected, onReconnect }: { room: RoomInfo; c
     <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
       <div className="min-w-0">
         <h1 className="break-words text-lg font-semibold sm:text-xl">{room.white_name || 'Ждём игрока'} <span className="font-normal opacity-40">×</span> {room.black_name || 'Ждём игрока'}</h1>
-        <p className="mt-1 text-sm opacity-65">Вы играете {room.your_color === 'white' ? 'белыми' : 'чёрными'} · {room.finished ? 'Партия завершена' : room.waiting ? 'Ожидаем, когда друг присоединится' : 'Игра с другом'}</p>
+        <p className="mt-1 text-sm opacity-65">{GAME_MODES[room.mode].label} · Вы играете {room.your_color === 'white' ? 'белыми' : 'чёрными'} · {room.finished ? 'Партия завершена' : room.waiting ? 'Ожидаем, когда друг присоединится' : 'Игра с другом'}</p>
       </div>
       <div className="grid grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] gap-2 sm:flex sm:flex-wrap">
         <Button size="sm" variant="outline" className="h-11 gap-1 px-2 sm:h-8 sm:px-3" onClick={() => void copy('invite')}>

@@ -6,6 +6,18 @@ export function findLegalMove(legalMoves: string[], source: string, target: stri
   return candidates.find(uci => uci.endsWith('q')) ?? candidates[0];
 }
 
+const CASTLING_MOVES = [
+  { right: 'K', uci: 'e1g1', rookSquare: 'h1', label: 'Короткая рокировка' },
+  { right: 'Q', uci: 'e1c1', rookSquare: 'a1', label: 'Длинная рокировка' },
+  { right: 'k', uci: 'e8g8', rookSquare: 'h8', label: 'Короткая рокировка' },
+  { right: 'q', uci: 'e8c8', rookSquare: 'a8', label: 'Длинная рокировка' },
+];
+
+export function getAvailableCastling(fen: string, legalMoves: string[]) {
+  const rights = fen.split(' ')[2] ?? '';
+  return CASTLING_MOVES.filter(move => rights.includes(move.right) && legalMoves.includes(move.uci));
+}
+
 export function getSquareStyles(selectedSquare: string | null, legalMoves: string[], dangerMoves: string[] = [], checkedKing: string | null = null, captureMoves: string[] = [], highlightedSquares: string[] = []) {
   const squareStyles: Record<string, CSSProperties> = {};
   for (const square of highlightedSquares) squareStyles[square] = { backgroundColor: '#c4ca77' };

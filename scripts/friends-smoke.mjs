@@ -44,7 +44,7 @@ try {
  for(const fixture of fixtures){const response=await fetch(authBase+'/token?grant_type=password',{method:'POST',headers:{apikey:env.SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},body:JSON.stringify({email:fixture.email,password:fixture.password})});assert.equal(response.status,200);fixture.token=(await response.json()).access_token;}
  const [alice,bob,eve]=fixtures;
  assert.equal((await api('',null)).status,401,'rooms require authentication');
- const created=await api('',alice,'POST',{color:'white'});assert.equal(created.status,200);const room=created.data;assert.equal(room.your_color,'white');assert(room.waiting);
+ const created=await api('',alice,'POST',{color:'white'});assert.equal(created.status,200);const room=created.data;assert.equal(room.your_color,'white');assert.equal(room.mode,'28card');assert(room.waiting);
  const a=new Client(room.id,alice);await position(a);assert(!a.latest.room.can_act);
  await rejected(a,{type:'draw_card'});
  assert.equal((await api(`/${room.id}/join`,bob,'POST')).status,200);
@@ -108,11 +108,28 @@ try {
  const random=(await api('',alice,'POST',{color:'random'})).data;assert(['white','black'].includes(random.your_color));
  assert.equal(new Set([room.id,black.id,random.id]).size,3);
  const listed=await api('',alice);assert.equal(listed.status,200);assert(listed.data.some(r=>r.id===room.id)&&listed.data.some(r=>r.id===black.id)&&listed.data.some(r=>r.id===random.id));
+ const classic=(await api('',alice,'POST',{color:'white',mode:'classic'})).data;assert.equal(classic.mode,'classic');
+ assert.equal((await api(`/${classic.id}/join`,bob,'POST')).data.mode,'classic');
+ const classicA=new Client(classic.id,alice);const classicB=new Client(classic.id,bob);
+ await Promise.all([position(classicA),position(classicB)]);
+ assert.equal(classicA.latest.mode,'classic');assert.equal(classicB.latest.room.mode,'classic');
+ assert.equal(classicA.latest.legal_moves.length,20);assert(!classicA.latest.can_draw);
+ classicA.send({type:'draw_card'});assert.equal((await classicA.next()).type,'error');
+ classicA.send({type:'move',uci:'e2e4'});await Promise.all([position(classicA),position(classicB)]);
+ assert.equal(classicA.latest.fen,classicB.latest.fen);assert(classicB.latest.room.can_act);
+ await rejected(classicA,{type:'move',uci:'d2d4'});
+ classicB.send({type:'move',uci:'e7e5'});await Promise.all([position(classicA),position(classicB)]);
+ assert.equal(classicA.latest.fen,classicB.latest.fen);assert(classicA.latest.room.can_act);
+ assert.equal(classicA.latest.history_length,2);assert(classicA.latest.history.every(entry=>entry.card===null));
+ assert((await api('',alice)).data.some(r=>r.id===classic.id&&r.mode==='classic'));
+ const classicFen=classicA.latest.fen;
+ classicA.close();classicB.close();
  a.close();b.close();
- console.log('Friends: side choices and multiple active games OK; checking restart');
+ console.log('Friends: classic and card modes, side choices and multiple active games OK; checking restart');
  execFileSync('docker',['compose','restart','server'],{stdio:'pipe'});
  for(let attempt=0;attempt<60;attempt++){try{if((await fetch(base+'/api/health')).ok)break}catch{}await new Promise(r=>setTimeout(r,1000));}
  const rejoined=new Client(room.id,bob);await position(rejoined);assert.equal(rejoined.latest.fen,saved.fen);assert.deepEqual(rejoined.latest.active_card,saved.active);assert.equal(rejoined.latest.moves_remaining,saved.remaining);assert.equal(rejoined.latest.history_length,saved.history);rejoined.close();
+ const classicRejoined=new Client(classic.id,alice);await position(classicRejoined);assert.equal(classicRejoined.latest.fen,classicFen);assert.equal(classicRejoined.latest.mode,'classic');assert.equal(classicRejoined.latest.history_length,2);classicRejoined.close();
  if(process.argv.includes('--keep'))writeFileSync('/tmp/chess-friend-fixtures.json',JSON.stringify({users:fixtures,rooms:{main:room.id,black:black.id,random:random.id}}),{mode:0o600});
  console.log('Friends: side choice, unique IDs, multiple rooms, authenticated seats, turn/revision protection, synchronized moves, private history and persistence across server restart OK');
  success=true;

@@ -2,6 +2,7 @@ import type { RoomState } from '@/types/rooms';
 export type CardRank = '2' | '3' | '4' | 'J' | 'Q' | 'K' | 'A';
 export type CardSuit = 'hearts' | 'diamonds' | 'clubs' | 'spades';
 export type PlayingCard = { rank: CardRank; suit: CardSuit };
+export type GameMode = '28card' | 'classic';
 export type PlayerColor = 'white' | 'black';
 export type DiscardedCard = { card: PlayingCard; player: PlayerColor };
 export type RestoreOption = { role: string; square: string; piece: string };
@@ -9,7 +10,7 @@ export type RestoreOption = { role: string; square: string; piece: string };
 export type HistoryEntry = {
   index: number;
   player: PlayerColor;
-  card: PlayingCard;
+  card: PlayingCard | null;
   kind: 'draw' | 'move' | 'restore';
   label: string;
   from: string | null;
@@ -27,6 +28,7 @@ export type TrainingCommand =
 
 export type TrainingPosition = {
   type: 'position';
+  mode: GameMode;
   room?: RoomState;
   fen: string;
   legal_moves: string[];

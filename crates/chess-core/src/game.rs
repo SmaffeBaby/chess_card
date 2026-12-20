@@ -1,4 +1,7 @@
-use crate::cards::{Card, Deck, Rank};
+use crate::{
+    GameMode,
+    cards::{Card, Deck, Rank},
+};
 use serde::{Deserialize, Serialize};
 use shakmaty::{
     Board, CastlingMode, Chess, Color, EnPassantMode, FromSetup, Piece, Position, Role, Square,
@@ -41,7 +44,9 @@ impl Default for State {
 }
 
 #[derive(Default, Clone, Serialize, Deserialize)]
-pub struct CardGame {
+pub struct Game {
+    #[serde(default)]
+    mode: GameMode,
     state: State,
     past: Vec<State>,
     future: Vec<State>,
@@ -63,7 +68,7 @@ pub struct DiscardedCard {
 #[derive(Serialize, Deserialize, Clone)]
 pub struct HistoryAction {
     pub player: String,
-    pub card: Card,
+    pub card: Option<Card>,
     pub kind: String,
     pub label: String,
     pub from: Option<String>,
@@ -80,6 +85,7 @@ pub struct HistoryEntry {
 
 #[derive(Serialize)]
 pub struct GameView {
+    pub mode: GameMode,
     pub fen: String,
     pub legal_moves: Vec<String>,
     pub can_undo: bool,
@@ -190,7 +196,22 @@ mod captured_serde {
     }
 }
 
-impl CardGame {
+impl Game {
+    pub fn new(mode: GameMode) -> Self {
+        let mut game = Self {
+            mode,
+            ..Self::default()
+        };
+        if mode == GameMode::Classic {
+            game.state.deck.draw.clear();
+        }
+        game
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::new(self.mode);
+    }
+
     fn checkpoint(&mut self) {
         self.past.push(self.state.clone());
         self.future.clear();
@@ -217,7 +238,10 @@ impl CardGame {
     }
     pub fn view(&self) -> GameView {
         let s = &self.state;
+        let can_move =
+            s.outcome.is_none() && (self.mode == GameMode::Classic || s.active.is_some());
         GameView {
+            mode: self.mode,
             history: self
                 .past
                 .iter()
@@ -233,7 +257,7 @@ impl CardGame {
                 .collect(),
             history_index: self.past.len(),
             history_length: self.past.len() + self.future.len(),
-            capture_moves: if s.active.is_some() && s.outcome.is_none() {
+            capture_moves: if can_move {
                 s.position
                     .legal_moves()
                     .iter()
@@ -244,7 +268,7 @@ impl CardGame {
                 Vec::new()
             },
             fen: Fen::from_position(&s.position, EnPassantMode::Legal).to_string(),
-            legal_moves: if s.active.is_some() && s.outcome.is_none() {
+            legal_moves: if can_move {
                 s.position
                     .legal_moves()
                     .iter()
@@ -261,11 +285,11 @@ impl CardGame {
             discard_count: s.deck.discard.len(),
             last_discard: s.deck.discard.last().copied(),
             shuffle_count: s.deck.shuffles,
-            can_draw: s.active.is_none() && s.outcome.is_none(),
+            can_draw: self.mode == GameMode::Cards && s.active.is_none() && s.outcome.is_none(),
             in_check: s.position.is_check(),
             restore_options: self.restore_options(),
             outcome: s.outcome.clone(),
-            danger_moves: if s.active.is_some() && s.outcome.is_none() {
+            danger_moves: if can_move {
                 s.position
                     .legal_moves()
                     .iter()
@@ -324,6 +348,9 @@ impl CardGame {
         }
     }
     pub fn draw_card(&mut self) -> Result<(), String> {
+        if self.mode != GameMode::Cards {
+            return Err("В классических шахматах карты не используются".into());
+        }
         if self.state.active.is_some() || self.state.outcome.is_some() {
             return Err("Сначала завершите розыгрыш текущей карты".into());
         }
@@ -341,7 +368,7 @@ impl CardGame {
         self.state.active_owner = Some(self.state.position.turn());
         self.state.event = Some(HistoryAction {
             player: player_name(self.state.position.turn()).into(),
-            card,
+            card: Some(card),
             kind: "draw".into(),
             label: "Вытянута карта".into(),
             from: None,
@@ -369,7 +396,10 @@ impl CardGame {
     /// Returns the number of forfeited moves when confirmation is required.
     /// The position and history remain unchanged until the move is confirmed.
     pub fn play(&mut self, uci: &str, confirm_check: bool) -> Result<Option<u8>, String> {
-        if self.state.active.is_none() || self.state.outcome.is_some() {
+        if self.state.outcome.is_some() {
+            return Err("Партия завершена".into());
+        }
+        if self.mode == GameMode::Cards && self.state.active.is_none() {
             return Err("В начале хода вытяните карту".into());
         }
         let uci: UciMove = uci.parse().map_err(|_| "Некорректный UCI".to_string())?;
@@ -382,11 +412,11 @@ impl CardGame {
         if checking && self.state.remaining > 1 && !confirm_check {
             return Ok(Some(self.state.remaining - 1));
         }
-        let remaining = self.state.remaining - 1;
+        let remaining = self.state.remaining.saturating_sub(1);
         let uci_text = uci.to_string();
         let event = HistoryAction {
             player: player_name(self.state.position.turn()).into(),
-            card: self.state.active.unwrap(),
+            card: self.state.active,
             kind: "move".into(),
             label: format!(
                 "{} {} {} {}{}{}",
@@ -427,7 +457,12 @@ impl CardGame {
         }
         self.state.position = next;
         self.state.remaining = remaining;
-        if !keep_turn {
+        if self.mode == GameMode::Classic {
+            self.state.outcome = crate::classic::outcome(
+                &self.state.position,
+                self.past.iter().map(|state| &state.position),
+            );
+        } else if !keep_turn {
             self.finish_card();
         }
         Ok(None)
@@ -490,6 +525,9 @@ impl CardGame {
             .collect()
     }
     pub fn restore(&mut self, role: &str, square: &str) -> Result<(), String> {
+        if self.mode != GameMode::Cards {
+            return Err("В классических шахматах восстановление фигур недоступно".into());
+        }
         let role = match role {
             "p" => Role::Pawn,
             "n" => Role::Knight,
@@ -505,7 +543,7 @@ impl CardGame {
         self.checkpoint();
         self.state.event = Some(HistoryAction {
             player: player_name(self.state.position.turn()).into(),
-            card: self.state.active.unwrap(),
+            card: self.state.active,
             kind: "restore".into(),
             label: format!("Восстановление: {} → {}", role_name(role), square),
             from: None,
@@ -595,14 +633,14 @@ fn role_name(role: Role) -> &'static str {
 mod tests {
     use super::*;
 
-    fn force_card(game: &mut CardGame, rank: Rank) {
+    fn force_card(game: &mut Game, rank: Rank) {
         let cards = &mut game.state.deck.draw;
         let index = cards.iter().position(|c| c.rank == rank).unwrap();
         let last = cards.len() - 1;
         cards.swap(index, last);
     }
-    fn custom(fen: &str, rank: Rank) -> CardGame {
-        let mut game = CardGame::default();
+    fn custom(fen: &str, rank: Rank) -> Game {
+        let mut game = Game::default();
         game.state.position = fen
             .parse::<Fen>()
             .unwrap()
@@ -614,7 +652,7 @@ mod tests {
     }
     #[test]
     fn card_required_and_four_moves_then_opponent() {
-        let mut game = CardGame::default();
+        let mut game = Game::default();
         assert!(game.play("e2e4", false).is_err());
         assert!(game.view().legal_moves.is_empty());
         force_card(&mut game, Rank::Four);
@@ -774,7 +812,7 @@ mod tests {
     }
     #[test]
     fn undo_redo_restore_deck_and_repeated_shuffle_cannot_reroll() {
-        let mut game = CardGame::default();
+        let mut game = Game::default();
         game.state.deck.discard = std::mem::take(&mut game.state.deck.draw);
         game.draw_card().unwrap();
         let card = game.state.active;
@@ -795,7 +833,7 @@ mod tests {
     #[test]
     fn a_face_card_can_save_an_otherwise_mated_king() {
         for rank in [Rank::J, Rank::Three] {
-            let mut game = CardGame::default();
+            let mut game = Game::default();
             game.state.position = "rr4k1/8/8/8/8/8/8/K7 w - - 0 1"
                 .parse::<Fen>()
                 .unwrap()
@@ -850,7 +888,7 @@ mod tests {
     }
     #[test]
     fn discard_owners_and_card_inventory_follow_history_and_reshuffle() {
-        let mut game = CardGame::default();
+        let mut game = Game::default();
         for (uci, owner) in [("e2e4", "white"), ("e7e5", "black")] {
             force_card(&mut game, Rank::A);
             game.draw_card().unwrap();
@@ -875,7 +913,7 @@ mod tests {
     }
     #[test]
     fn timeline_keeps_future_events_when_seeking_and_replaces_them_when_branching() {
-        let mut game = CardGame::default();
+        let mut game = Game::default();
         force_card(&mut game, Rank::A);
         game.draw_card().unwrap();
         let first_card = game.state.active;
@@ -933,7 +971,7 @@ mod tests {
         game.restore("n", "g1").unwrap();
         let view = game.view();
         assert_eq!(view.history[1].action.kind, "restore");
-        assert_eq!(view.history[1].action.card.rank, Rank::J);
+        assert_eq!(view.history[1].action.card.unwrap().rank, Rank::J);
         assert_eq!(view.history[1].action.to.as_deref(), Some("g1"));
         game.seek(1).unwrap();
         assert_eq!(game.view().captured_pieces, vec!["wN"]);
@@ -950,7 +988,7 @@ mod tests {
     }
     #[test]
     fn persisted_game_keeps_captures_history_and_rng_state() {
-        let mut game = CardGame::default();
+        let mut game = Game::default();
         for (rank, uci) in [(Rank::A, "e2e4"), (Rank::A, "d7d5"), (Rank::J, "e4d5")] {
             force_card(&mut game, rank);
             game.draw_card().unwrap();
@@ -958,7 +996,7 @@ mod tests {
         }
         game.seek(2).unwrap();
         let saved = serde_json::to_string(&game).unwrap();
-        let mut loaded: CardGame = serde_json::from_str(&saved).unwrap();
+        let mut loaded: Game = serde_json::from_str(&saved).unwrap();
         assert_eq!(
             serde_json::to_value(game.view()).unwrap(),
             serde_json::to_value(loaded.view()).unwrap()
@@ -980,7 +1018,7 @@ mod tests {
     #[test]
     fn persisted_position_preserves_en_passant() {
         let game = custom("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", Rank::A);
-        let mut loaded: CardGame =
+        let mut loaded: Game =
             serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
         assert!(loaded.view().capture_moves.contains(&"e5d6".into()));
         loaded.play("e5d6", true).unwrap();
@@ -1009,5 +1047,84 @@ mod tests {
             role: Role::Knight,
         });
         assert!(game.restore("n", "b1").is_err());
+    }
+}
+
+#[cfg(test)]
+mod classic_tests {
+    use super::*;
+
+    #[test]
+    fn classic_turns_history_and_reset_are_independent_of_cards() {
+        let mut game = Game::new(GameMode::Classic);
+        let initial = game.view();
+        assert_eq!(initial.legal_moves.len(), 20);
+        assert_eq!(initial.deck_remaining, 0);
+        assert!(!initial.can_draw);
+        assert!(game.draw_card().is_err());
+        assert!(game.restore("p", "e2").is_err());
+        game.play("e2e4", false).unwrap();
+        assert!(game.play("d2d4", false).is_err());
+        game.play("d7d5", false).unwrap();
+        game.play("e4d5", false).unwrap();
+        assert_eq!(game.view().captured_pieces, vec!["bP"]);
+        assert_eq!(game.view().history_length, 3);
+        assert!(
+            game.view()
+                .history
+                .iter()
+                .all(|entry| entry.action.card.is_none())
+        );
+        let saved = serde_json::to_string(&game).unwrap();
+        let mut loaded: Game = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.view().mode, GameMode::Classic);
+        assert_eq!(loaded.view().fen, game.view().fen);
+        loaded.seek(1).unwrap();
+        assert!(loaded.view().captured_pieces.is_empty());
+        loaded.seek(3).unwrap();
+        loaded.takeback_last_move().unwrap();
+        assert_eq!(loaded.view().history_length, 2);
+        assert!(loaded.view().captured_pieces.is_empty());
+        loaded.reset();
+        assert_eq!(loaded.view().mode, GameMode::Classic);
+        assert_eq!(loaded.view().fen, initial.fen);
+        assert_eq!(loaded.view().legal_moves.len(), 20);
+    }
+
+    #[test]
+    fn classic_checkmate_and_repetition_end_immediately() {
+        let mut game = Game::new(GameMode::Classic);
+        for uci in ["f2f3", "e7e5", "g2g4", "d8h4"] {
+            assert_eq!(game.play(uci, false).unwrap(), None);
+        }
+        assert_eq!(
+            game.view().outcome.as_deref(),
+            Some("Мат. Победили чёрные.")
+        );
+        assert!(game.view().legal_moves.is_empty());
+        game.undo();
+        assert!(game.view().outcome.is_none());
+        game.redo();
+        assert!(game.view().outcome.is_some());
+        game.reset();
+        for _ in 0..2 {
+            for uci in ["g1f3", "g8f6", "f3g1", "f6g8"] {
+                game.play(uci, false).unwrap();
+            }
+        }
+        assert!(game.view().outcome.unwrap().contains("повторение"));
+    }
+
+    #[test]
+    fn old_card_room_without_mode_loads_as_28card() {
+        let game = Game::default();
+        let mut value = serde_json::to_value(&game).unwrap();
+        value.as_object_mut().unwrap().remove("mode");
+        let mut loaded: Game = serde_json::from_value(value).unwrap();
+        assert_eq!(loaded.view().mode, GameMode::Cards);
+        assert!(loaded.view().can_draw);
+        assert!(loaded.view().legal_moves.is_empty());
+        loaded.draw_card().unwrap();
+        assert!(loaded.view().history[0].action.card.is_some());
     }
 }

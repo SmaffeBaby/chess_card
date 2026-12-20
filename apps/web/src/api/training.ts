@@ -1,4 +1,4 @@
-import type { TrainingCommand, TrainingMessage } from '@/types/training';
+import type { GameMode, TrainingCommand, TrainingMessage } from '@/types/training';
 import { CONNECTION_ERROR } from '@/constants/chess';
 
 export interface TrainingHandlers {
@@ -8,9 +8,9 @@ export interface TrainingHandlers {
   onMessage: (message: TrainingMessage) => void;
 }
 
-export function connectTrainingBoard(handlers: TrainingHandlers) {
+export function connectTrainingBoard(handlers: TrainingHandlers, mode: GameMode = '28card') {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(`${protocol}//${location.host}/api/ws`);
+  const socket = new WebSocket(`${protocol}//${location.host}/api/ws?mode=${mode}`);
   socket.onopen = handlers.onOpen;
   socket.onclose = handlers.onClose;
   socket.onerror = () => handlers.onError(CONNECTION_ERROR);

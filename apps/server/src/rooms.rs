@@ -8,7 +8,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
 };
-use chess_core::CardGame;
+use chess_core::{Game, GameMode};
 use database::FriendRoom;
 use protocol::{ClientMessage, ServerMessage};
 use serde::{Deserialize, Serialize};
@@ -103,6 +103,7 @@ fn side(room: &FriendRoom, user: &str) -> Option<&'static str> {
 #[derive(Serialize)]
 pub struct RoomInfo {
     id: String,
+    mode: String,
     your_color: Option<&'static str>,
     white_name: Option<String>,
     black_name: Option<String>,
@@ -114,6 +115,7 @@ pub struct RoomInfo {
 fn info(room: &FriendRoom, user: &str) -> RoomInfo {
     RoomInfo {
         id: room.id.clone(),
+        mode: room.mode.clone(),
         your_color: side(room, user),
         white_name: room
             .white_id
@@ -139,6 +141,8 @@ pub enum ColorChoice {
 #[derive(Deserialize)]
 pub struct CreateRoom {
     color: ColorChoice,
+    #[serde(default)]
+    mode: GameMode,
 }
 pub async fn create(
     State(state): State<AppState>,
@@ -157,7 +161,7 @@ pub async fn create(
             }
         }
     };
-    let game = serde_json::to_string(&CardGame::default()).map_err(unavailable)?;
+    let game = serde_json::to_string(&Game::new(request.mode)).map_err(unavailable)?;
     let room = database::create_friend_room(pool(&state)?, &user, color, &game)
         .await
         .map_err(unavailable)?;
@@ -290,7 +294,7 @@ async fn snapshot(
     if side(&room, user).is_none() {
         return Err(());
     }
-    let mut game: CardGame = serde_json::from_str(&room.state).map_err(|_| ())?;
+    let mut game: Game = serde_json::from_str(&room.state).map_err(|_| ())?;
     let latest = game.view().history_length;
     let can_request = game.takeback_target().is_some() && !room.finished;
     if preview.is_some_and(|index| index >= latest) {
@@ -398,7 +402,7 @@ async fn handle(
             .await
             .map_err(|_| ());
     };
-    let mut game: CardGame = serde_json::from_str(&room.state).map_err(|_| ())?;
+    let mut game: Game = serde_json::from_str(&room.state).map_err(|_| ())?;
     let latest = game.view().history_length;
     let index = match command {
         ClientMessage::Seek { index } => Some(index),

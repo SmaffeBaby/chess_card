@@ -1,7 +1,17 @@
 use shakmaty::{CastlingMode, Chess, EnPassantMode, Position, fen::Fen, uci::UciMove};
-mod card_game;
 pub mod cards;
-pub use card_game::{CardGame, GameView};
+mod classic;
+mod game;
+pub use game::{Game, GameView};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum GameMode {
+    #[default]
+    #[serde(rename = "28card")]
+    Cards,
+    #[serde(rename = "classic")]
+    Classic,
+}
 
 #[derive(Default)]
 pub struct Board {

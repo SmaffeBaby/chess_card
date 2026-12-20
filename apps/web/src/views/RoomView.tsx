@@ -6,6 +6,7 @@ import { NavLink } from '@/components/ui/NavLink';
 import { useAuth } from '@/composables/useAuth';
 import { getRoom, joinRoom } from '@/api/rooms';
 import { openAuth } from '@/utils/openAuth';
+import { GAME_MODES } from '@/constants/modes';
 import type { RoomInfo } from '@/types/rooms';
 export function RoomView({ id }: { id: string }) {
   const auth = useAuth();
@@ -25,12 +26,12 @@ export function RoomView({ id }: { id: string }) {
     catch (error) { setError(error instanceof Error ? error.message : 'Не удалось присоединиться.'); }
     finally { setBusy(false); }
   }
-  if (auth.user && room?.your_color) return <GameBoard key={`${id}-${auth.user.id}`} roomId={id} initialRoom={room} />;
+  if (auth.user && room?.your_color) return <GameBoard key={`${id}-${auth.user.id}`} roomId={id} initialRoom={room} mode={room.mode} />;
   return <main className="mx-auto max-w-xl py-10 md:py-16">
     <NavLink href="/friends" className="inline-flex items-center gap-2 text-sm opacity-65"><ArrowLeft size={16} /> Игры с другом</NavLink>
     <section className="mt-6 rounded-2xl border border-border bg-white/40 p-7">
       <h1 className="text-2xl font-semibold">Приглашение за доску</h1>
-      {!auth.ready ? <p className="mt-4 opacity-60">Загружаем аккаунт…</p> : !auth.user ? <><p className="mt-4 text-sm leading-relaxed opacity-65">Войдите в аккаунт или зарегистрируйтесь, чтобы присоединиться к игре друга.</p><div className="mt-5 flex flex-wrap gap-3"><Button onClick={() => openAuth('login')}>Войти</Button><Button variant="outline" onClick={() => openAuth('register')}>Регистрация</Button></div></> : room ? <><p className="mt-4 leading-relaxed">Вас ждёт {room.white_name || room.black_name || 'друг'}. Вы будете играть {room.white_name ? 'чёрными' : 'белыми'}.</p><p className="mt-3 break-all font-mono text-xs opacity-50">{room.id}</p>{room.waiting && !room.finished ? <Button className="mt-6 w-full" disabled={busy} onClick={() => void join()}>{busy ? 'Присоединяемся…' : 'Присоединиться к игре'}</Button> : <p className="mt-5 text-sm opacity-65">В этой игре уже заняты оба места.</p>}</> : !error ? <p className="mt-4 opacity-60">Загружаем приглашение…</p> : null}
+      {!auth.ready ? <p className="mt-4 opacity-60">Загружаем аккаунт…</p> : !auth.user ? <><p className="mt-4 text-sm leading-relaxed opacity-65">Войдите в аккаунт или зарегистрируйтесь, чтобы присоединиться к игре друга.</p><div className="mt-5 flex flex-wrap gap-3"><Button onClick={() => openAuth('login')}>Войти</Button><Button variant="outline" onClick={() => openAuth('register')}>Регистрация</Button></div></> : room ? <><p className="mt-4 text-sm font-medium text-primary">{GAME_MODES[room.mode].label}</p><p className="mt-2 leading-relaxed">Вас ждёт {room.white_name || room.black_name || 'друг'}. Вы будете играть {room.white_name ? 'чёрными' : 'белыми'}.</p><p className="mt-3 break-all font-mono text-xs opacity-50">{room.id}</p>{room.waiting && !room.finished ? <Button className="mt-6 w-full" disabled={busy} onClick={() => void join()}>{busy ? 'Присоединяемся…' : 'Присоединиться к игре'}</Button> : <p className="mt-5 text-sm opacity-65">В этой игре уже заняты оба места.</p>}</> : !error ? <p className="mt-4 opacity-60">Загружаем приглашение…</p> : null}
       {error && <div className="mt-4"><p role="alert" className="text-sm text-[#a32626]">{error}</p><Button variant="outline" size="sm" className="mt-3" onClick={() => setRetry(value => value + 1)}>Попробовать снова</Button></div>}
     </section>
   </main>;

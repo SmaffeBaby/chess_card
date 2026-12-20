@@ -1,7 +1,8 @@
-import type { PlayerColor } from '@/types/training';
+import type { GameMode, PlayerColor } from '@/types/training';
 export type ColorChoice = PlayerColor | 'random';
 export type RoomInfo = {
   id: string;
+  mode: GameMode;
   your_color: PlayerColor | null;
   white_name: string | null;
   black_name: string | null;

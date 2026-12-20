@@ -1,15 +1,24 @@
 use crate::AppState;
 use axum::{
     extract::{
-        State,
+        Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::{HeaderMap, StatusCode},
     response::Response,
 };
+use chess_core::GameMode;
 use protocol::{ClientMessage, ServerMessage};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+pub struct TrainingQuery {
+    #[serde(default)]
+    mode: GameMode,
+}
 pub async fn upgrade(
     State(state): State<AppState>,
+    Query(query): Query<TrainingQuery>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<Response, StatusCode> {
@@ -27,10 +36,10 @@ pub async fn upgrade(
     Ok(ws
         .max_message_size(4096)
         .max_frame_size(4096)
-        .on_upgrade(move |socket| session(socket, state)))
+        .on_upgrade(move |socket| session(socket, state, query.mode)))
 }
-async fn session(mut socket: WebSocket, state: AppState) {
-    let id = state.games.create();
+async fn session(mut socket: WebSocket, state: AppState, mode: GameMode) {
+    let id = state.games.create(mode);
     let initial = position_message(&state.games.games.get(&id).unwrap());
     if send(&mut socket, initial).await.is_err() {
         state.games.games.remove(&id);
@@ -73,7 +82,7 @@ async fn session(mut socket: WebSocket, state: AppState) {
                 }
                 Ok(ClientMessage::Reset) => {
                     let mut board = state.games.games.get_mut(&id).unwrap();
-                    *board = Default::default();
+                    board.reset();
                     position_message(&board)
                 }
                 Ok(ClientMessage::Ping) => ServerMessage::Pong,
@@ -114,7 +123,7 @@ async fn session(mut socket: WebSocket, state: AppState) {
     }
     state.games.games.remove(&id);
 }
-fn position_message(board: &chess_core::CardGame) -> ServerMessage {
+fn position_message(board: &chess_core::Game) -> ServerMessage {
     ServerMessage::Position { game: board.view() }
 }
 async fn send(socket: &mut WebSocket, message: ServerMessage) -> Result<(), axum::Error> {

@@ -27,7 +27,7 @@ export function MoveHistory({ entries, currentIndex, lastIndex, reviewing, disab
   }, [currentIndex]);
   const groups: { draw: HistoryEntry; steps: HistoryEntry[] }[] = [];
   for (const entry of entries) {
-    if (entry.kind === 'draw') groups.push({ draw: entry, steps: [] });
+    if (entry.kind === 'draw' || !entry.card) groups.push({ draw: entry, steps: [] });
     else groups.at(-1)?.steps.push(entry);
   }
   return <section aria-label="История ходов" className="mb-4 rounded-2xl border border-border bg-white/40 p-5">
@@ -42,7 +42,8 @@ export function MoveHistory({ entries, currentIndex, lastIndex, reviewing, disab
           Начальная позиция
         </button>
         {groups.map((group, number) => {
-          const suit = SUITS[group.draw.card.suit];
+          const card = group.draw.card;
+          const suit = card ? SUITS[card.suit] : null;
           const rows = [group.draw, ...group.steps];
           return <div key={group.draw.index} className="space-y-1">
             {rows.map(entry => {
@@ -50,10 +51,10 @@ export function MoveHistory({ entries, currentIndex, lastIndex, reviewing, disab
               const future = entry.index > currentIndex;
               return <button key={entry.index} ref={selected ? active : undefined} type="button" disabled={disabled} onClick={() => onSelect(entry.index)} aria-current={selected ? 'step' : undefined}
                 className={`block w-full rounded-lg border px-3 py-2 text-left text-sm transition-colors disabled:opacity-50 ${selected ? 'border-primary bg-muted' : 'border-transparent hover:bg-muted'} ${future ? 'opacity-50' : ''}`}>
-                {entry.kind === 'draw' ? <span className="flex items-center justify-between gap-2 font-medium">
+                {entry.kind === 'draw' && card && suit ? <span className="flex items-center justify-between gap-2 font-medium">
                   <span>{number + 1}. {entry.player === 'white' ? 'Белые' : 'Чёрные'}</span>
-                  <span aria-label={`${entry.card.rank} ${suit.name}`} className={suit.red ? 'text-[#b43f43]' : ''}>{entry.card.rank} {suit.symbol}</span>
-                </span> : <span className="block pl-2">{entry.label}{entry.forfeited_moves > 0 && <span className="mt-1 block text-xs text-[#a32626]">Сгорело ходов: {entry.forfeited_moves}</span>}</span>}
+                  <span aria-label={`${card.rank} ${suit.name}`} className={suit.red ? 'text-[#b43f43]' : ''}>{card.rank} {suit.symbol}</span>
+                </span> : <span className={entry.card ? "block pl-2" : "block"}>{!entry.card && <span className="mr-2 font-medium opacity-70">{Math.ceil(entry.index / 2)}{entry.player === 'white' ? '.' : '…'}</span>}{entry.label}{entry.forfeited_moves > 0 && <span className="mt-1 block text-xs text-[#a32626]">Сгорело ходов: {entry.forfeited_moves}</span>}</span>}
               </button>;
             })}
           </div>;

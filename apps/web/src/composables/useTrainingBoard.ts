@@ -3,18 +3,18 @@ import { useEffect, useRef, useState } from 'react';
 import { connectTrainingBoard } from '@/api/training';
 import type { TrainingConnection } from '@/api/training';
 import { CONNECTION_ERROR, INITIAL_FEN } from '@/constants/chess';
-import type { CheckConfirmation, TrainingCommand, TrainingPosition } from '@/types/training';
-import { findLegalMove } from '@/utils/chess';
+import type { CheckConfirmation, GameMode, TrainingCommand, TrainingPosition } from '@/types/training';
+import { findLegalMove, getAvailableCastling } from '@/utils/chess';
 
 const initialPosition: TrainingPosition = {
-  type: 'position', fen: INITIAL_FEN, legal_moves: [], can_undo: false, can_redo: false,
+  type: 'position', mode: '28card', fen: INITIAL_FEN, legal_moves: [], can_undo: false, can_redo: false,
   active_card: null, moves_remaining: 0, deck_remaining: 28, discard_count: 0,
   last_discard: null, shuffle_count: 0, can_draw: true, in_check: false,
   restore_options: [], outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], captured_pieces: [], capture_moves: [], history: [], history_index: 0, history_length: 0,
 };
 
-export function useTrainingBoard(roomId?: string) {
-  const [position, setPosition] = useState(initialPosition);
+export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
+  const [position, setPosition] = useState<TrainingPosition>({ ...initialPosition, mode, can_draw: mode === '28card', deck_remaining: mode === '28card' ? 28 : 0 });
   const [reviewing, setReviewing] = useState(false);
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
   const [selectedRestoreRole, setSelectedRestoreRole] = useState<string | null>(null);
@@ -22,10 +22,12 @@ export function useTrainingBoard(roomId?: string) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<CheckConfirmation | null>(null);
+  const [promotionMoves, setPromotionMoves] = useState<string[]>([]);
   const [reconnectId, setReconnectId] = useState(0);
   const retries = useRef(0);
   const connection = useRef<TrainingConnection | null>(null);
   const awaitingPosition = useRef(false);
+  const castlingMoves = mode === 'classic' ? getAvailableCastling(position.fen, position.legal_moves) : [];
 
   useEffect(() => {
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -35,9 +37,10 @@ export function useTrainingBoard(roomId?: string) {
       setSelectedSquare(null);
       setSelectedRestoreRole(null);
       setConfirmation(null);
+      setPromotionMoves([]);
       setError(message);
     }
-    const connect = roomId ? (handlers: Parameters<typeof connectTrainingBoard>[0]) => connectRoomBoard(roomId, handlers) : connectTrainingBoard;
+    const connect = roomId ? (handlers: Parameters<typeof connectTrainingBoard>[0]) => connectRoomBoard(roomId, handlers) : (handlers: Parameters<typeof connectTrainingBoard>[0]) => connectTrainingBoard(handlers, mode);
     const session = connect({
       onOpen: () => { setConnected(true); setError(null); retries.current = 0; },
       onClose: () => {
@@ -50,11 +53,12 @@ export function useTrainingBoard(roomId?: string) {
       onError,
       onMessage: data => {
         if (data.type === 'position') {
-          setPosition({ ...initialPosition, ...data });
+          setPosition({ ...initialPosition, ...data, mode: data.mode ?? mode });
           if (data.room) setReviewing(data.room.reviewing);
           setSelectedSquare(null);
           setSelectedRestoreRole(null);
           setConfirmation(null);
+          setPromotionMoves([]);
           awaitingPosition.current = false;
           setPending(false);
           setError(null);
@@ -69,7 +73,7 @@ export function useTrainingBoard(roomId?: string) {
     });
     connection.current = session;
     return () => { clearTimeout(reconnectTimer); session.close(); connection.current = null; };
-  }, [roomId, reconnectId]);
+  }, [roomId, mode, reconnectId]);
 
   function send(command: TrainingCommand) {
     if (awaitingPosition.current || !connection.current?.send(command)) return false;
@@ -80,8 +84,17 @@ export function useTrainingBoard(roomId?: string) {
     return true;
   }
   function move(source: string, target: string) {
-    if (confirmation || reviewing || (roomId && !position.room?.can_act)) return false;
-    const uci = findLegalMove(position.legal_moves, source, target);
+    if (!connected || awaitingPosition.current || promotionMoves.length || confirmation || reviewing || (roomId && !position.room?.can_act)) return false;
+    if (mode === 'classic') {
+      const candidates = position.legal_moves.filter(uci => uci.slice(0, 4) === source + target);
+      if (candidates.length > 1) {
+        setPromotionMoves(candidates);
+        setSelectedSquare(null);
+        return true;
+      }
+    }
+    const castle = castlingMoves.find(move => move.uci.startsWith(source) && move.rookSquare === target);
+    const uci = castle?.uci ?? findLegalMove(position.legal_moves, source, target);
     return uci ? send({ type: 'move', uci }) : false;
   }
   function selectRestoreRole(role: string) {
@@ -89,7 +102,7 @@ export function useTrainingBoard(roomId?: string) {
     setSelectedRestoreRole(current => current === role ? null : role);
   }
   function selectSquare(square: string) {
-    if (!connected || awaitingPosition.current || confirmation || reviewing || (roomId && !position.room?.can_act)) return;
+    if (!connected || awaitingPosition.current || promotionMoves.length || confirmation || reviewing || (roomId && !position.room?.can_act)) return;
     if (selectedRestoreRole) {
       if (position.restore_options.some(option => option.role === selectedRestoreRole && option.square === square)) {
         send({ type: 'restore', role: selectedRestoreRole, square });
@@ -118,9 +131,11 @@ export function useTrainingBoard(roomId?: string) {
   return {
     reviewing, seek, returnToLatest,
     reconnect: () => { retries.current = 0; setReconnectId(value => value + 1); },
-    position, fen: position.fen, legalMoves: position.legal_moves,
+    position, fen: position.fen, legalMoves: position.legal_moves, castlingMoves,
     canUndo: position.can_undo, canRedo: position.can_redo,
-    selectedSquare, connected, pending: pending || !!confirmation, error, confirmation,
+    selectedSquare, connected, pending: pending || !!confirmation || promotionMoves.length > 0, error, confirmation, promotionMoves,
+    promote: (uci: string) => { if (promotionMoves.includes(uci) && send({ type: 'move', uci })) setPromotionMoves([]); },
+    cancelPromotion: () => setPromotionMoves([]),
     selectedRestoreRole, selectRestoreRole,
     move, selectSquare, setSelectedSquare, confirmMove,
     cancelMove: () => setConfirmation(null),
