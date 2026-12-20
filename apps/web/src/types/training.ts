@@ -27,6 +27,32 @@ export type TrainingCommand =
   | { type: 'restore'; role: string; square: string }
   | { type: 'draw_card' | 'undo' | 'redo' | 'reset' | 'resign' | 'ping' };
 
+export type PieceStats = {
+  start_square: string;
+  initial_piece: string;
+  piece: string;
+  square: string | null;
+  kills: number;
+  deaths: number;
+  captured_value: number;
+  pawn_distance: number;
+  checkmate: boolean;
+};
+
+export type CaptureEvent = {
+  index: number;
+  piece: string;
+  square: string;
+  kills: number;
+  first_blood: boolean;
+};
+
+export type ClassicStats = {
+  pieces: PieceStats[];
+  material: { index: number; balance: number }[];
+  last_capture: CaptureEvent | null;
+};
+
 export type TrainingPosition = {
   type: 'position';
   mode: GameMode;
@@ -55,6 +81,7 @@ export type TrainingPosition = {
   history: HistoryEntry[];
   history_index: number;
   history_length: number;
+  classic_stats: ClassicStats | null;
 };
 
 export type CheckConfirmation = { type: 'check_confirmation'; uci: string; forfeited_moves: number };

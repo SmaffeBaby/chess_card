@@ -1,5 +1,7 @@
 import { Skull, Sword } from 'lucide-react';
 import { Chessboard } from 'react-chessboard';
+import { KillAnnouncement, StreakMarker } from '@/components/chess/KillStreak';
+import type { CaptureEvent, PieceStats } from '@/types/training';
 import { findLegalMove, getSquareStyles } from '@/utils/chess';
 
 interface TrainingChessboardProps {
@@ -16,17 +18,20 @@ interface TrainingChessboardProps {
   castlingRookSquares: string[];
   checkedKing: string | null;
   openingHint?: string;
+  streaks?: PieceStats[];
+  announcement?: CaptureEvent | null;
   onSelectSquare: (square: string) => void;
   onSelectionChange: (square: string | null) => void;
   onMove: (source: string, target: string) => boolean;
 }
 
-export function TrainingChessboard({ fen, orientation = 'white', connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, highlightedSquares, restoreSquares, castlingRookSquares, openingHint, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
+export function TrainingChessboard({ fen, orientation = 'white', connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, highlightedSquares, restoreSquares, castlingRookSquares, openingHint, streaks = [], announcement, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
   const squareStyles = getSquareStyles(selectedSquare, legalMoves, dangerMoves, checkedKing, captureMoves, highlightedSquares);
   for (const square of castlingRookSquares) {
     squareStyles[square] = { ...squareStyles[square], boxShadow: 'inset 0 0 0 4px #496657', backgroundColor: '#c4ca77' };
   }
-  return <div className="overflow-hidden rounded-lg border-4 border-[#243c30] sm:rounded-xl sm:border-8 shadow-xl">
+  const streakBySquare = new Map(streaks.filter(piece => piece.square && piece.kills >= 2).map(piece => [piece.square, piece.kills]));
+  return <div className="relative overflow-hidden rounded-lg border-4 border-[#243c30] sm:rounded-xl sm:border-8 shadow-xl">
     <Chessboard options={{
       position: fen,
       boardOrientation: orientation,
@@ -42,6 +47,8 @@ export function TrainingChessboard({ fen, orientation = 'white', connected, pend
         const capture = !!uci && captureMoves.includes(uci);
         return <div className="relative h-full w-full" style={squareStyles[square]}>
           {children}
+          {streakBySquare.has(square) && <StreakMarker kills={streakBySquare.get(square)!} />}
+          {announcement?.square === square && <span aria-hidden="true" className="kill-square-glow pointer-events-none absolute inset-0 rounded-sm" />}
           {restoreSquares.includes(square) && <button type="button" aria-label={`Восстановить на ${square}`}
             className="absolute inset-0 z-10 grid size-full cursor-pointer place-items-center border-2 border-[#243c30]/55 bg-[#dbe6a0]/80 hover:bg-[#dbe6a0] focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#243c30]"
             onClick={event => { event.stopPropagation(); onSelectSquare(square); }}>
@@ -65,5 +72,6 @@ export function TrainingChessboard({ fen, orientation = 'white', connected, pend
         return false;
       },
     }} />
+    {announcement && <KillAnnouncement capture={announcement} />}
   </div>;
 }

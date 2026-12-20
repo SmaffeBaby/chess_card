@@ -110,6 +110,7 @@ pub struct GameView {
     pub history: Vec<HistoryEntry>,
     pub history_index: usize,
     pub history_length: usize,
+    pub classic_stats: Option<crate::classic_stats::ClassicStats>,
 }
 
 fn from_setup(setup: shakmaty::Setup) -> Result<Chess, String> {
@@ -271,6 +272,14 @@ impl Game {
             s.outcome.is_none() && (self.mode == GameMode::Classic || s.active.is_some());
         GameView {
             mode: self.mode,
+            classic_stats: (self.mode == GameMode::Classic).then(|| {
+                crate::classic_stats::calculate(
+                    self.past
+                        .iter()
+                        .chain(std::iter::once(s))
+                        .map(|state| (&state.position, state.event.as_ref())),
+                )
+            }),
             history: self
                 .past
                 .iter()
@@ -616,12 +625,12 @@ impl Game {
             self.past.push(std::mem::replace(&mut self.state, state));
         }
     }
-    pub fn takeback_target(&self) -> Option<usize> {
+    pub fn takeback_target(&self, requester: &str) -> Option<usize> {
         let is_move = |state: &State| {
-            state
-                .event
-                .as_ref()
-                .is_some_and(|action| matches!(action.kind.as_str(), "move" | "restore"))
+            state.event.as_ref().is_some_and(|action| {
+                matches!(action.kind.as_str(), "move" | "restore")
+                    && (self.mode != GameMode::Classic || action.player == requester)
+            })
         };
         if is_move(&self.state) {
             self.past.len().checked_sub(1)
@@ -630,8 +639,10 @@ impl Game {
         }
     }
 
-    pub fn takeback_last_move(&mut self) -> Result<(), String> {
-        let target = self.takeback_target().ok_or("Пока нет хода для возврата")?;
+    pub fn takeback_last_move(&mut self, requester: &str) -> Result<(), String> {
+        let target = self
+            .takeback_target(requester)
+            .ok_or("Пока нет хода для возврата")?;
         self.seek(target)?;
         self.future.clear();
         Ok(())
@@ -1181,13 +1192,187 @@ mod classic_tests {
         loaded.seek(1).unwrap();
         assert!(loaded.view().captured_pieces.is_empty());
         loaded.seek(3).unwrap();
-        loaded.takeback_last_move().unwrap();
+        loaded.takeback_last_move("white").unwrap();
         assert_eq!(loaded.view().history_length, 2);
         assert!(loaded.view().captured_pieces.is_empty());
         loaded.reset();
         assert_eq!(loaded.view().mode, GameMode::Classic);
         assert_eq!(loaded.view().fen, initial.fen);
         assert_eq!(loaded.view().legal_moves.len(), 20);
+    }
+
+    #[test]
+    fn classic_takeback_rewinds_the_requesters_move_and_any_reply() {
+        let mut game = Game::new(GameMode::Classic);
+        assert_eq!(game.takeback_target("white"), None);
+        game.play("e2e4", false).unwrap();
+        assert_eq!(game.takeback_target("black"), None);
+        assert!(game.takeback_last_move("black").is_err());
+        game.play("d7d5", false).unwrap();
+        game.play("e4d5", false).unwrap();
+        assert_eq!(game.takeback_target("white"), Some(2));
+        assert_eq!(game.takeback_target("black"), Some(1));
+        game.takeback_last_move("black").unwrap();
+        let view = game.view();
+        assert_eq!(view.history_length, 1);
+        assert!(view.legal_moves.contains(&"e7e5".into()));
+        assert!(view.captured_pieces.is_empty());
+        assert!(!view.can_redo);
+        game.takeback_last_move("white").unwrap();
+        assert_eq!(game.view().history_length, 0);
+    }
+
+    #[test]
+    fn classic_stats_follow_individual_pieces_and_rollback() {
+        let mut game = Game::new(GameMode::Classic);
+        for uci in ["e2e4", "d7d5", "e4d5", "c7c6", "d5c6"] {
+            game.play(uci, false).unwrap();
+        }
+        let stats = game.view().classic_stats.unwrap();
+        assert_eq!(stats.pieces.len(), 32);
+        let pawn = stats
+            .pieces
+            .iter()
+            .find(|p| p.start_square == "e2")
+            .unwrap();
+        assert_eq!((pawn.kills, pawn.deaths, pawn.pawn_distance), (2, 0, 4));
+        assert_eq!(pawn.square.as_deref(), Some("c6"));
+        assert_eq!(stats.material.last().unwrap().balance, 2);
+        assert_eq!(stats.last_capture.unwrap().kills, 2);
+        game.play("b7c6", false).unwrap();
+        let stats = game.view().classic_stats.unwrap();
+        let pawn = stats
+            .pieces
+            .iter()
+            .find(|p| p.start_square == "e2")
+            .unwrap();
+        assert_eq!((pawn.kills, pawn.deaths), (2, 1));
+        assert!(pawn.square.is_none());
+        assert_eq!(stats.material.last().unwrap().balance, 1);
+        let saved = serde_json::to_string(&game).unwrap();
+        let mut restored: Game = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            serde_json::to_value(restored.view()).unwrap(),
+            serde_json::to_value(game.view()).unwrap()
+        );
+        restored.takeback_last_move("white").unwrap();
+        let stats = restored.view().classic_stats.unwrap();
+        let pawn = stats
+            .pieces
+            .iter()
+            .find(|p| p.start_square == "e2")
+            .unwrap();
+        assert_eq!((pawn.kills, pawn.deaths, pawn.pawn_distance), (1, 0, 3));
+        assert_eq!(pawn.square.as_deref(), Some("d5"));
+        assert!(stats.last_capture.is_none());
+        assert_eq!(stats.material.last().unwrap().index, 4);
+        restored.reset();
+        assert_eq!(restored.view().classic_stats.unwrap().material.len(), 1);
+    }
+
+    #[test]
+    fn classic_stats_track_five_captures_by_one_piece() {
+        let mut game = Game::new(GameMode::Classic);
+        for uci in [
+            "e2e4", "d7d5", "e4d5", "c7c6", "d5c6", "g8f6", "c6b7", "g7g6", "b7a8q", "f8g7", "a8b8",
+        ] {
+            game.play(uci, false).unwrap();
+        }
+        let stats = game.view().classic_stats.unwrap();
+        let promoted = stats
+            .pieces
+            .iter()
+            .find(|p| p.start_square == "e2")
+            .unwrap();
+        assert_eq!(
+            (promoted.kills, promoted.captured_value, promoted.deaths),
+            (5, 11, 0)
+        );
+        assert_eq!((promoted.piece.as_str(), promoted.pawn_distance), ("wQ", 6));
+        let capture = stats.last_capture.unwrap();
+        assert_eq!((capture.kills, capture.square.as_str()), (5, "b8"));
+    }
+
+    #[test]
+    fn classic_stats_handle_castling_en_passant_promotion_and_mate() {
+        fn custom(fen: &str) -> Game {
+            let mut game = Game::new(GameMode::Classic);
+            game.state.position = fen
+                .parse::<Fen>()
+                .unwrap()
+                .into_position(CastlingMode::Standard)
+                .unwrap();
+            game
+        }
+        let mut game = custom("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1");
+        game.play("e1g1", false).unwrap();
+        game.play("e8c8", false).unwrap();
+        let stats = game.view().classic_stats.unwrap();
+        for (start, end) in [("e1", "g1"), ("h1", "f1"), ("e8", "c8"), ("a8", "d8")] {
+            assert_eq!(
+                stats
+                    .pieces
+                    .iter()
+                    .find(|p| p.start_square == start)
+                    .unwrap()
+                    .square
+                    .as_deref(),
+                Some(end)
+            );
+        }
+        let mut game = custom("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1");
+        game.play("e5d6", false).unwrap();
+        let stats = game.view().classic_stats.unwrap();
+        let pawn = stats
+            .pieces
+            .iter()
+            .find(|p| p.start_square == "e5")
+            .unwrap();
+        assert_eq!((pawn.kills, pawn.pawn_distance), (1, 1));
+        assert_eq!(
+            stats
+                .pieces
+                .iter()
+                .find(|p| p.start_square == "d5")
+                .unwrap()
+                .deaths,
+            1
+        );
+        let mut game = custom("1r2k3/P7/8/8/8/8/8/4K3 w - - 0 1");
+        game.play("a7b8q", false).unwrap();
+        game.play("e8f7", false).unwrap();
+        game.play("b8b6", false).unwrap();
+        let stats = game.view().classic_stats.unwrap();
+        let pawn = stats
+            .pieces
+            .iter()
+            .find(|p| p.start_square == "a7")
+            .unwrap();
+        assert_eq!(
+            (
+                pawn.initial_piece.as_str(),
+                pawn.piece.as_str(),
+                pawn.kills,
+                pawn.pawn_distance
+            ),
+            ("wP", "wQ", 1, 1)
+        );
+        assert_eq!(pawn.square.as_deref(), Some("b6"));
+        assert_eq!(stats.material.last().unwrap().balance, 9);
+        let mut game = Game::new(GameMode::Classic);
+        for uci in ["f2f3", "e7e5", "g2g4", "d8h4"] {
+            game.play(uci, false).unwrap();
+        }
+        assert!(
+            game.view()
+                .classic_stats
+                .unwrap()
+                .pieces
+                .iter()
+                .find(|p| p.start_square == "d8")
+                .unwrap()
+                .checkmate
+        );
     }
 
     #[test]

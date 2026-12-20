@@ -1,6 +1,7 @@
 use shakmaty::{CastlingMode, Chess, EnPassantMode, Position, fen::Fen, uci::UciMove};
 pub mod cards;
 mod classic;
+mod classic_stats;
 mod game;
 pub use game::{Game, GameView};
 

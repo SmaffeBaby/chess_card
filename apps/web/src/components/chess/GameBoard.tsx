@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft } from 'lucide-react';
+import { Activity, ArrowLeft, BarChart3 } from 'lucide-react';
 import { NavLink } from '@/components/ui/NavLink';
 import { RoomBanner } from '@/components/rooms/RoomBanner';
 import type { RoomInfo } from '@/types/rooms';
@@ -16,6 +16,7 @@ import type { GameMode } from '@/types/training';
 import { PromotionDialog } from '@/components/chess/PromotionDialog';
 import { ResignDialog } from '@/components/chess/ResignDialog';
 import { CheckMoveDialog } from '@/components/chess/CheckMoveDialog';
+import { MatchStatistics, MaterialGraph } from '@/components/chess/MatchStatistics';
 import { TrainingChessboard } from '@/components/chess/TrainingChessboard';
 import { useTrainingBoard } from '@/composables/useTrainingBoard';
 import { useOpeningBook } from '@/composables/useOpeningBook';
@@ -25,8 +26,10 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
   const openingBook = useOpeningBook(board.position, board.selectedSquare, !roomId);
   const [tacticalHint, setTacticalHint] = useState<{ fen: string; uci: string } | null>(null);
   const [resignOpen, setResignOpen] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
   const preview = openingBook.preview;
   const cardMode = board.position.mode === '28card';
+  const stats = cardMode ? null : board.position.classic_stats;
   const room = board.position.room ?? initialRoom;
   const requester = board.position.room?.takeback_requested_by;
   const requestedByMe = requester === room?.your_color;
@@ -75,6 +78,7 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
         </div>
         <TrainingChessboard
           fen={preview?.fen ?? board.fen} connected={board.connected} pending={locked} orientation={room?.your_color ?? 'white'}
+          streaks={!preview ? stats?.pieces : undefined} announcement={!preview && !board.reviewing ? board.announcement : null}
           highlightedSquares={highlightedSquares} restoreSquares={restoreSquares}
           castlingRookSquares={locked ? [] : board.castlingMoves.filter(move => move.uci.slice(0, 2) === board.selectedSquare).map(move => move.rookSquare)}
           legalMoves={preview ? [] : board.legalMoves} selectedSquare={preview ? null : board.selectedSquare}
@@ -88,6 +92,10 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
         {!cardMode && board.connected && !locked && board.castlingMoves.length > 0 && <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Рокировка">
           {board.castlingMoves.map(move => <Button key={move.uci} variant="outline" size="sm" onClick={() => board.move(move.uci.slice(0, 2), move.uci.slice(2, 4))}>{move.label}</Button>)}
         </div>}
+        {stats && !gameFinished && !preview && !board.reviewing && <details className="mt-3 rounded-xl border border-border bg-white/40 p-3 sm:p-4">
+          <summary className="cursor-pointer text-sm font-medium text-primary"><Activity size={17} className="mr-1.5 inline align-text-bottom" /> График партии</summary>
+          <div className="mt-3"><MaterialGraph points={stats.material} /></div>
+        </details>}
         {cardMode && <RestorePieces options={board.position.restore_options} selectedRole={restoreRole}
           disabled={!board.connected || locked} onSelect={board.selectRestoreRole} />}
       </section>
@@ -100,7 +108,8 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
           onUndo={board.undo} onRedo={board.redo} onReset={board.reset}
         />
         {requester && <section aria-label="Возврат хода" className="mb-3 rounded-xl border border-border bg-muted p-3">
-          <p role="status" className="text-sm font-medium">{requestedByMe ? 'Ждём ответа соперника' : 'Соперник просит вернуть последний ход'}</p>
+          <p role="status" className="text-sm font-medium">{requestedByMe ? 'Ждём ответа соперника' : cardMode ? 'Соперник просит вернуть последний ход' : 'Соперник просит отменить свой последний ход'}</p>
+          {!cardMode && <p className="mt-1 text-xs opacity-70">При согласии будет отменён этот ход и последующие ходы.</p>}
           <div className="mt-2 flex flex-wrap gap-2">
             {requestedByMe
               ? <Button size="sm" variant="outline" className="h-11 sm:h-8" disabled={!board.connected || board.pending} onClick={board.cancelTakeback}>Отменить запрос</Button>
@@ -109,6 +118,10 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
                 <Button size="sm" variant="outline" className="h-11 sm:h-8" disabled={!board.connected || board.pending} onClick={() => board.respondTakeback(false)}>Отклонить</Button>
               </>}
           </div>
+        </section>}
+        {stats && gameFinished && board.position.outcome && <section className="mb-4 rounded-xl border border-[#8da694] bg-[#e7eee2] p-4">
+          <p role="status" className="font-semibold">{board.position.outcome}</p>
+          <Button className="mt-3 w-full" onClick={() => setStatsOpen(true)}><BarChart3 size={18} /> Статистика матча</Button>
         </section>}
         {board.error && <p role="alert" className="mb-3 text-sm text-[#a32626]">{board.error}</p>}
         {tactics.length > 0 && tacticalPanel}
@@ -122,10 +135,11 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
         </div>
         {cardMode ? <div className="mb-3 lg:mb-0">
           <CardPanel position={board.position} disabled={!board.connected || locked} onDraw={board.drawCard} />
-        </div> : board.position.outcome && <p role="status" className="mb-3 rounded-xl border border-border bg-muted p-4 font-medium">{board.position.outcome}</p>}
+        </div> : !stats && board.position.outcome && <p role="status" className="mb-3 rounded-xl border border-border bg-muted p-4 font-medium">{board.position.outcome}</p>}
         <div className="order-2"><CapturedPieces pieces={board.position.captured_pieces} /></div>
       </div>
     </div>
+    {statsOpen && stats && gameFinished && board.position.outcome && <MatchStatistics stats={stats} outcome={board.position.outcome} onClose={() => setStatsOpen(false)} />}
     {board.promotionMoves.length > 0 && <PromotionDialog moves={board.promotionMoves} whiteTurn={whiteTurn} onSelect={board.promote} onCancel={board.cancelPromotion} />}
     {board.confirmation && <CheckMoveDialog forfeitedMoves={board.confirmation.forfeited_moves} onConfirm={board.confirmMove} onCancel={board.cancelMove} />}
     {resignOpen && canResign && <ResignDialog color={resignColor} onCancel={() => setResignOpen(false)} onConfirm={() => { board.resign(); setResignOpen(false); }} />}

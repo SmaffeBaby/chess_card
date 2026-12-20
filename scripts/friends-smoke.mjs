@@ -135,6 +135,7 @@ try {
  classicA.send({type:'draw_card'});assert.equal((await classicA.next()).type,'error');
  classicA.send({type:'move',uci:'e2e4'});await Promise.all([position(classicA),position(classicB)]);
  assert.equal(classicA.latest.fen,classicB.latest.fen);assert(classicB.latest.room.can_act);
+ assert(!classicB.latest.room.can_request_takeback, 'black has no move to take back yet');
  for(const client of [classicA,classicB]){
   const matches=openingMatches(openingIndex,client.latest.fen);
   assert.equal(selectedOpening(italian,matches).ply,1);
@@ -147,6 +148,16 @@ try {
  assert.equal(classicA.latest.history_length,2);assert(classicA.latest.history.every(entry=>entry.card===null));
  assert((await api('',alice)).data.some(r=>r.id===classic.id&&r.mode==='classic'));
  const classicFen=classicA.latest.fen;
+ classicA.send({type:'request_takeback'});await Promise.all([position(classicA),position(classicB)]);
+ classicB.send({type:'respond_takeback',accept:true});await Promise.all([position(classicA),position(classicB)]);
+ for(const client of [classicA,classicB]){
+  assert.equal(client.latest.history_length,0,'white takeback removes both the white move and black reply');
+  assert.equal(client.latest.classic_stats.material.length,1);
+  assert.equal(client.latest.classic_stats.pieces.length,32);
+ }
+ assert(classicA.latest.room.can_act);
+ classicA.send({type:'move',uci:'e2e4'});await Promise.all([position(classicA),position(classicB)]);
+ classicB.send({type:'move',uci:'e7e5'});await Promise.all([position(classicA),position(classicB)]);
  classicA.send({type:'request_takeback'});await Promise.all([position(classicA),position(classicB)]);
  assert.equal(classicB.latest.room.takeback_requested_by,'white');
  classicB.send({type:'resign'});await Promise.all([position(classicA),position(classicB)]);

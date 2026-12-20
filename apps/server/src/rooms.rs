@@ -291,12 +291,12 @@ async fn snapshot(
         .await
         .map_err(|_| ())?
         .ok_or(())?;
-    if side(&room, user).is_none() {
+    let Some(color) = side(&room, user) else {
         return Err(());
-    }
+    };
     let mut game: Game = serde_json::from_str(&room.state).map_err(|_| ())?;
     let latest = game.view().history_length;
-    let can_request = game.takeback_target().is_some() && !room.finished;
+    let can_request = game.takeback_target(color).is_some() && !room.finished;
     if preview.is_some_and(|index| index >= latest) {
         *preview = None;
     }
@@ -445,7 +445,7 @@ async fn handle(
                     && !room.finished
                     && room.white_id.is_some()
                     && room.black_id.is_some()
-                    && game.takeback_target().is_some() =>
+                    && game.takeback_target(color).is_some() =>
             {
                 database::set_takeback_request(&mut tx, id, Some(color))
                     .await
@@ -462,7 +462,10 @@ async fn handle(
                 if requester.is_some_and(|other| other != color) =>
             {
                 if accept {
-                    game.takeback_last_move().map_err(|_| ())?;
+                    if let Err(message) = game.takeback_last_move(requester.unwrap()) {
+                        tx.rollback().await.map_err(|_| ())?;
+                        return send_error(socket, &message).await.map_err(|_| ());
+                    }
                     let saved = serde_json::to_string(&game).map_err(|_| ())?;
                     database::save_friend_room(&mut tx, id, &saved, false)
                         .await

@@ -3,18 +3,20 @@ import { useEffect, useRef, useState } from 'react';
 import { connectTrainingBoard } from '@/api/training';
 import type { TrainingConnection } from '@/api/training';
 import { CONNECTION_ERROR, INITIAL_FEN } from '@/constants/chess';
-import type { CheckConfirmation, GameMode, TrainingCommand, TrainingPosition } from '@/types/training';
+import type { CaptureEvent, CheckConfirmation, GameMode, TrainingCommand, TrainingPosition } from '@/types/training';
 import { findLegalMove, getAvailableCastling } from '@/utils/chess';
 
 const initialPosition: TrainingPosition = {
   type: 'position', mode: '28card', fen: INITIAL_FEN, legal_moves: [], can_undo: false, can_redo: false,
   active_card: null, moves_remaining: 0, deck_remaining: 28, discard_count: 0,
   last_discard: null, shuffle_count: 0, can_draw: true, in_check: false,
-  restore_options: [], outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], captured_pieces: [], capture_moves: [], tactical_moves: [], history: [], history_index: 0, history_length: 0,
+  restore_options: [], outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], captured_pieces: [], capture_moves: [], tactical_moves: [], history: [], history_index: 0, history_length: 0, classic_stats: null,
 };
 
 export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
   const [position, setPosition] = useState<TrainingPosition>({ ...initialPosition, mode, can_draw: mode === '28card', deck_remaining: mode === '28card' ? 28 : 0 });
+  const [announcement, setAnnouncement] = useState<CaptureEvent | null>(null);
+  const lastCommand = useRef<TrainingCommand | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
   const [selectedRestoreRole, setSelectedRestoreRole] = useState<string | null>(null);
@@ -30,9 +32,11 @@ export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
   const castlingMoves = mode === 'classic' ? getAvailableCastling(position.fen, position.legal_moves) : [];
 
   useEffect(() => {
+    let previous: TrainingPosition | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     function onError(message: string) {
       awaitingPosition.current = false;
+      lastCommand.current = null;
       setPending(false);
       setSelectedSquare(null);
       setSelectedRestoreRole(null);
@@ -53,8 +57,22 @@ export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
       onError,
       onMessage: data => {
         if (data.type === 'position') {
+          const capture = data.classic_stats?.last_capture;
+          const liveMove = previous && data.history_index === previous.history_index + 1
+            && (roomId
+              ? !data.room?.reviewing && !previous.room?.reviewing && data.history_length === previous.history_length + 1
+              : lastCommand.current?.type === 'move');
+          if (liveMove && capture && (capture.first_blood || capture.kills >= 2)) {
+            setAnnouncement(capture);
+          } else if (!previous || data.room?.reviewing || data.history_index < previous.history_index
+            || ['seek', 'undo', 'redo', 'reset'].includes(lastCommand.current?.type ?? '')) {
+            setAnnouncement(null);
+          }
+          previous = data;
+          lastCommand.current = null;
           setPosition({ ...initialPosition, ...data, mode: data.mode ?? mode });
           if (data.room) setReviewing(data.room.reviewing);
+          else if (data.history_index === data.history_length) setReviewing(false);
           setSelectedSquare(null);
           setSelectedRestoreRole(null);
           setConfirmation(null);
@@ -75,8 +93,15 @@ export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
     return () => { clearTimeout(reconnectTimer); session.close(); connection.current = null; };
   }, [roomId, mode, reconnectId]);
 
+  useEffect(() => {
+    if (!announcement) return;
+    const timeout = setTimeout(() => setAnnouncement(null), 3600);
+    return () => clearTimeout(timeout);
+  }, [announcement]);
+
   function send(command: TrainingCommand) {
     if (awaitingPosition.current || !connection.current?.send(command)) return false;
+    lastCommand.current = command;
     awaitingPosition.current = true;
     setPending(true);
     setSelectedSquare(null);
@@ -136,7 +161,7 @@ export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
 
 
   return {
-    reviewing, seek, returnToLatest,
+    reviewing, seek, returnToLatest, announcement,
     reconnect: () => { retries.current = 0; setReconnectId(value => value + 1); },
     position, fen: position.fen, legalMoves: position.legal_moves, castlingMoves,
     canUndo: position.can_undo, canRedo: position.can_redo,
