@@ -15,12 +15,13 @@ interface TrainingChessboardProps {
   restoreSquares: string[];
   castlingRookSquares: string[];
   checkedKing: string | null;
+  openingHint?: string;
   onSelectSquare: (square: string) => void;
   onSelectionChange: (square: string | null) => void;
   onMove: (source: string, target: string) => boolean;
 }
 
-export function TrainingChessboard({ fen, orientation = 'white', connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, highlightedSquares, restoreSquares, castlingRookSquares, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
+export function TrainingChessboard({ fen, orientation = 'white', connected, pending, legalMoves, selectedSquare, dangerMoves, captureMoves, checkedKing, highlightedSquares, restoreSquares, castlingRookSquares, openingHint, onSelectSquare, onSelectionChange, onMove }: TrainingChessboardProps) {
   const squareStyles = getSquareStyles(selectedSquare, legalMoves, dangerMoves, checkedKing, captureMoves, highlightedSquares);
   for (const square of castlingRookSquares) {
     squareStyles[square] = { ...squareStyles[square], boxShadow: 'inset 0 0 0 4px #496657', backgroundColor: '#c4ca77' };
@@ -29,6 +30,7 @@ export function TrainingChessboard({ fen, orientation = 'white', connected, pend
     <Chessboard options={{
       position: fen,
       boardOrientation: orientation,
+      arrows: openingHint ? [{ startSquare: openingHint.slice(0, 2), endSquare: openingHint.slice(2, 4), color: '#b67c24' }] : [],
       allowDragging: connected && !pending && !restoreSquares.length,
       canDragPiece: ({ square }) => !!square && legalMoves.some(uci => uci.startsWith(square)),
       darkSquareStyle: { backgroundColor: '#78947c' },

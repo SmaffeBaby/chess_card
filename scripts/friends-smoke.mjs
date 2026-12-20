@@ -5,6 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { compatibleOpenings, indexCatalog, openingMatches, selectedOpening } from '../apps/web/src/utils/openings.ts';
 if (!process.env.CHESS_TLS_READY) {
   const root=execFileSync('mkcert',['-CAROOT'],{encoding:'utf8'}).trim();
   const result=spawnSync(process.execPath,[fileURLToPath(import.meta.url),...process.argv.slice(2)],{env:{...process.env,NODE_EXTRA_CA_CERTS:join(root,'rootCA.pem'),CHESS_TLS_READY:'1'},stdio:'inherit'});
@@ -109,6 +110,9 @@ try {
  assert.equal(new Set([room.id,black.id,random.id]).size,3);
  const listed=await api('',alice);assert.equal(listed.status,200);assert(listed.data.some(r=>r.id===room.id)&&listed.data.some(r=>r.id===black.id)&&listed.data.some(r=>r.id===random.id));
  const classic=(await api('',alice,'POST',{color:'white',mode:'classic'})).data;assert.equal(classic.mode,'classic');
+ const openingIndex=indexCatalog(JSON.parse(readFileSync(new URL('../apps/web/public/openings.json',import.meta.url),'utf8')));
+ const italian=openingIndex.byName.get('Italian Game');
+ assert(italian);
  assert.equal((await api(`/${classic.id}/join`,bob,'POST')).data.mode,'classic');
  const classicA=new Client(classic.id,alice);const classicB=new Client(classic.id,bob);
  await Promise.all([position(classicA),position(classicB)]);
@@ -117,9 +121,15 @@ try {
  classicA.send({type:'draw_card'});assert.equal((await classicA.next()).type,'error');
  classicA.send({type:'move',uci:'e2e4'});await Promise.all([position(classicA),position(classicB)]);
  assert.equal(classicA.latest.fen,classicB.latest.fen);assert(classicB.latest.room.can_act);
+ for(const client of [classicA,classicB]){
+  const matches=openingMatches(openingIndex,client.latest.fen);
+  assert.equal(selectedOpening(italian,matches).ply,1);
+  assert(compatibleOpenings(matches,client.latest.legal_moves).some(match=>match.line.name==='Sicilian Defense'));
+ }
  await rejected(classicA,{type:'move',uci:'d2d4'});
  classicB.send({type:'move',uci:'e7e5'});await Promise.all([position(classicA),position(classicB)]);
  assert.equal(classicA.latest.fen,classicB.latest.fen);assert(classicA.latest.room.can_act);
+ assert.equal(selectedOpening(italian,openingMatches(openingIndex,classicA.latest.fen)).ply,2);
  assert.equal(classicA.latest.history_length,2);assert(classicA.latest.history.every(entry=>entry.card===null));
  assert((await api('',alice)).data.some(r=>r.id===classic.id&&r.mode==='classic'));
  const classicFen=classicA.latest.fen;

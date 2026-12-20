@@ -106,6 +106,7 @@ pub struct GameView {
     pub discarded_cards: Vec<DiscardedCard>,
     pub captured_pieces: Vec<String>,
     pub capture_moves: Vec<String>,
+    pub tactical_moves: Vec<crate::classic::TacticalMove>,
     pub history: Vec<HistoryEntry>,
     pub history_index: usize,
     pub history_length: usize,
@@ -257,6 +258,7 @@ impl Game {
                 .collect(),
             history_index: self.past.len(),
             history_length: self.past.len() + self.future.len(),
+            tactical_moves: Vec::new(),
             capture_moves: if can_move {
                 s.position
                     .legal_moves()
@@ -347,6 +349,17 @@ impl Game {
                 .collect(),
         }
     }
+    pub fn training_view(&self) -> GameView {
+        let mut view = self.view();
+        if self.mode == GameMode::Classic
+            && self.state.position.turn() == Color::Black
+            && self.state.outcome.is_none()
+        {
+            view.tactical_moves = crate::classic::tactical_moves(&self.state.position);
+        }
+        view
+    }
+
     pub fn draw_card(&mut self) -> Result<(), String> {
         if self.mode != GameMode::Cards {
             return Err("В классических шахматах карты не используются".into());
@@ -1053,6 +1066,23 @@ mod tests {
 #[cfg(test)]
 mod classic_tests {
     use super::*;
+
+    #[test]
+    fn black_tactics_are_only_added_to_training_view() {
+        let mut game = Game::new(GameMode::Classic);
+        for uci in ["f2f3", "e7e5", "g2g4"] {
+            game.play(uci, false).unwrap();
+        }
+        assert!(game.view().tactical_moves.is_empty());
+        assert!(
+            game.training_view()
+                .tactical_moves
+                .iter()
+                .any(|mv| mv.uci == "d8h4")
+        );
+        game.play("d8h4", false).unwrap();
+        assert!(game.training_view().tactical_moves.is_empty());
+    }
 
     #[test]
     fn classic_turns_history_and_reset_are_independent_of_cards() {

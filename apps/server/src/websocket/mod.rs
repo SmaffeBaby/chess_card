@@ -124,7 +124,9 @@ async fn session(mut socket: WebSocket, state: AppState, mode: GameMode) {
     state.games.games.remove(&id);
 }
 fn position_message(board: &chess_core::Game) -> ServerMessage {
-    ServerMessage::Position { game: board.view() }
+    ServerMessage::Position {
+        game: board.training_view(),
+    }
 }
 async fn send(socket: &mut WebSocket, message: ServerMessage) -> Result<(), axum::Error> {
     socket

@@ -6,6 +6,7 @@ export type GameMode = '28card' | 'classic';
 export type PlayerColor = 'white' | 'black';
 export type DiscardedCard = { card: PlayingCard; player: PlayerColor };
 export type RestoreOption = { role: string; square: string; piece: string };
+export type TacticalMove = { uci: string; kind: 'mate' | 'check' | 'capture' | 'escape'; capture: string | null; recapturable: boolean };
 
 export type HistoryEntry = {
   index: number;
@@ -50,6 +51,7 @@ export type TrainingPosition = {
   discarded_cards: DiscardedCard[];
   captured_pieces: string[];
   capture_moves: string[];
+  tactical_moves: TacticalMove[];
   history: HistoryEntry[];
   history_index: number;
   history_length: number;

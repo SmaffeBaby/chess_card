@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { allOpeningsFromSquare, blackOpeningSuggestions, compatibleOpenings, indexCatalog, openingMatches, openingMoveFrom, openingPreview, openingSuggestions, positionKey, recognizedOpening, searchOpenings, selectedOpening } from '../apps/web/src/utils/openings.ts';
 // Node does not use macOS Keychain; pass NODE_EXTRA_CA_CERTS with mkcert rootCA.pem.
 const base = process.env.SMOKE_URL || 'https://localhost:3443';
 assert.equal((await fetch(`${base}/api/health`)).status, 200);
@@ -7,6 +8,12 @@ assert.equal((await fetch(`${base}/api/does-not-exist`)).status, 404);
 const doc = await (await fetch(`${base}/api/openapi.json`)).json();
 assert.ok(doc.paths['/api/health']);
 assert.match(await (await fetch(base)).text(), /<title>Deckmate\b/);
+const catalogResponse = await fetch(`${base}/openings.json`);
+assert.equal(catalogResponse.status, 200);
+const openings = indexCatalog(await catalogResponse.json());
+assert(openings.catalog.openings.length > 3000);
+const najdorf = searchOpenings(openings.choices, 'сицилианская найдорф').find(line => line.name === 'Sicilian Defense: Najdorf Variation');
+assert(najdorf);
 const ws = new WebSocket(base.replace(/^http/, 'ws') + '/api/ws?mode=classic');
 const queue = [];
 let waiter;
@@ -19,6 +26,14 @@ try {
   assert.equal(initial.mode, 'classic');
   assert.equal(initial.legal_moves.length, 20);
   assert.equal(initial.can_draw, false);
+  const whiteKnight = compatibleOpenings(openingMatches(openings, initial.fen), initial.legal_moves, 'g1');
+  const startsWithKnight = whiteKnight.filter(match => match.line.uci[match.ply].startsWith('g1'));
+  const laterKnight = whiteKnight.filter(match => !match.line.uci[match.ply].startsWith('g1'));
+  assert(startsWithKnight.some(match => match.line.name === 'Zukertort Opening'));
+  assert(laterKnight.some(match => match.line.name === 'Italian Game'));
+  assert.deepEqual(whiteKnight, [...startsWithKnight, ...laterKnight]);
+  assert(whiteKnight.every(match => openingMoveFrom(match.line, 'g1', match.ply) >= 0));
+  assert(allOpeningsFromSquare(openings, 'g1', whiteKnight).every(match => openingMoveFrom(match.line, 'g1', match.ply) >= 0));
   ws.send(JSON.stringify({ type: 'draw_card' }));
   assert.equal((await next()).type, 'error');
   ws.send(JSON.stringify({ type: 'move', uci: 'e2e5' }));
@@ -27,6 +42,13 @@ try {
   const position = await next();
   assert.equal(position.type, 'position');
   assert.match(position.fen, / b /);
+  const blackDefenses = blackOpeningSuggestions(compatibleOpenings(openingMatches(openings, position.fen), position.legal_moves, null, true));
+  assert.deepEqual(blackDefenses.map(match => match.line.uci[match.ply]), ['c7c5', 'e7e6', 'c7c6', 'd7d5', 'g8f6']);
+  assert(blackDefenses.every(match => match.line.name.includes('Defense')));
+  const blackKnight = compatibleOpenings(openingMatches(openings, position.fen), position.legal_moves, 'g8');
+  assert(blackKnight.some(match => match.line.name === 'Alekhine Defense' && match.line.uci[match.ply] === 'g8f6'));
+  assert(blackKnight.some(match => match.line.name === 'Italian Game: Two Knights Defense' && !match.line.uci[match.ply].startsWith('g8')));
+  assert(blackKnight.every(match => openingMoveFrom(match.line, 'g8', match.ply) >= 0));
   ws.send(JSON.stringify({ type: 'reset' }));
   const reset = await next();
   assert.equal(reset.fen, initial.fen);
@@ -53,5 +75,56 @@ try {
     ws.send(JSON.stringify({ type: 'reset' }));
     assert.equal((await next()).fen, initial.fen);
   }
+  let current = reset;
+  for (const [ply, uci] of najdorf.uci.entries()) {
+    const matches = openingMatches(openings, current.fen);
+    const guidance = selectedOpening(najdorf, matches);
+    const preview = openingPreview(openings.catalog, najdorf, ply);
+    assert.equal(positionKey(preview.fen), positionKey(current.fen));
+    assert.equal(preview.previousMove, ply ? najdorf.uci[ply - 1] : null);
+    assert.equal(guidance.ply, ply);
+    assert.equal(guidance.line.uci[ply], uci);
+    assert(current.legal_moves.includes(uci));
+    if (ply === 1) {
+      const suggestions = openingSuggestions(compatibleOpenings(matches, current.legal_moves), recognizedOpening(matches));
+      assert(suggestions.some(match => match.line.uci[match.ply] === 'c7c5'));
+      assert(suggestions.some(match => match.line.uci[match.ply] === 'e7e6'));
+    }
+    ws.send(JSON.stringify({ type: 'move', uci }));
+    current = await next();
+    assert.equal(current.type, 'position');
+  }
+  assert.equal(selectedOpening(najdorf, openingMatches(openings, current.fen)).ply, najdorf.uci.length);
+  assert.equal(positionKey(openingPreview(openings.catalog, najdorf, najdorf.uci.length).fen), positionKey(current.fen));
+  assert.equal(recognizedOpening(openingMatches(openings, current.fen)).name, najdorf.name);
+  ws.send(JSON.stringify({ type: 'undo' }));
+  current = await next();
+  assert.equal(selectedOpening(najdorf, openingMatches(openings, current.fen)).ply, najdorf.uci.length - 1);
+  ws.send(JSON.stringify({ type: 'reset' }));
+  current = await next();
+  const london = openings.byName.get('London System');
+  assert(london);
+  for (const uci of ['g1f3', 'g8f6', 'd2d4', 'g7g6', 'c1f4']) {
+    ws.send(JSON.stringify({ type: 'move', uci }));
+    current = await next();
+    assert.equal(current.type, 'position');
+  }
+  const transposedMatches = openingMatches(openings, current.fen);
+  assert.equal(selectedOpening(london, transposedMatches).ply, 5);
+  assert.equal(recognizedOpening(transposedMatches).name, 'London System');
+  ws.send(JSON.stringify({ type: 'reset' }));
+  current = await next();
+  for (const uci of ['f2f3', 'e7e5', 'g2g4']) {
+    ws.send(JSON.stringify({ type: 'move', uci }));
+    current = await next();
+    assert.equal(current.type, 'position');
+  }
+  assert(current.tactical_moves.some(move => move.uci === 'd8h4' && move.kind === 'mate'));
+  ws.send(JSON.stringify({ type: 'move', uci: 'd8h4' }));
+  current = await next();
+  assert.match(current.outcome, /Победили чёрные/);
+  assert.equal(current.tactical_moves.length, 0);
+  console.log('Black defense suggestions and tactical mate in one: OK');
+  console.log('Opening library, square filtering for both colors, preview positions, Russian search, move guidance, undo and transpositions: OK');
   console.log(`${new URL(base).protocol === 'https:' ? 'HTTPS' : 'HTTP'}, API, OpenAPI, JWT rejection and WebSocket move validation: OK`);
 } finally { ws.close(); clearTimeout(timer); }
