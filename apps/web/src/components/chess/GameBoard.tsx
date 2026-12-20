@@ -134,7 +134,7 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
             reviewing={board.reviewing} disabled={!board.connected || board.pending || !!preview} onSelect={board.seek} onReturn={board.returnToLatest} />
         </div>
         {cardMode ? <div className="mb-3 lg:mb-0">
-          <CardPanel position={board.position} disabled={!board.connected || locked} onDraw={board.drawCard} onEndSeries={board.endSeries} />
+          <CardPanel position={board.position} disabled={!board.connected || locked} onDraw={board.drawCard} onRedraw={board.redrawCard} onEndSeries={board.endSeries} />
         </div> : !stats && board.position.outcome && <p role="status" className="mb-3 rounded-xl border border-border bg-muted p-4 font-medium">{board.position.outcome}</p>}
         <div className="order-2"><CapturedPieces pieces={board.position.captured_pieces} /></div>
       </div>

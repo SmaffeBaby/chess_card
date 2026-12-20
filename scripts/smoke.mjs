@@ -166,19 +166,35 @@ try {
   current = await act({ type: 'draw_card' });
   assert.equal(current.player_decks.white.deck_remaining, 13);
   assert.equal(current.player_decks.black.deck_remaining, 14);
+  const rejectedCard = current.active_card;
+  assert(current.can_redraw);
+  current = await act({ type: 'redraw_card' });
+  assert.notDeepEqual(current.active_card, rejectedCard);
+  assert.deepEqual(current.player_decks.white.last_discard, rejectedCard);
+  assert.equal(current.player_decks.white.deck_remaining, 12);
+  assert.equal(current.player_decks.white.discard_count, 1);
+  assert.deepEqual(current.redraws_used, { white: true, black: false });
+  assert.equal((await act({ type: 'redraw_card' })).type, 'error');
   const firstRank = current.active_card.rank;
   current = await act({ type: 'move', uci: 'e2e4' });
   if (current.can_end_series) {
-    const illegal = firstRank === 'A' ? 'g1f3' : 'e4e5';
-    assert(!current.legal_moves.includes(illegal));
-    assert.equal((await act({ type: 'move', uci: illegal })).type, 'error');
+    if (firstRank === 'A') {
+      assert(current.legal_moves.includes('g1f3'));
+      assert(current.legal_moves.includes('e4e5'));
+    } else {
+      assert(!current.legal_moves.includes('e4e5'));
+      assert.equal((await act({ type: 'move', uci: 'e4e5' })).type, 'error');
+    }
     current = await act({ type: 'end_series' });
     assert.equal(current.history.at(-1).kind, 'end_series');
   }
   assert.equal(current.fen.split(' ')[1], 'b');
-  assert.equal(current.player_decks.white.discard_count, 1);
+  assert.equal(current.player_decks.white.discard_count, 2);
   current = await act({ type: 'draw_card' });
   assert.equal(current.player_decks.black.deck_remaining, 13);
+  assert(current.can_redraw);
+  current = await act({ type: 'redraw_card' });
+  assert.deepEqual(current.redraws_used, { white: true, black: true });
   current = await act({ type: 'move', uci: 'd7d5' });
   if (current.can_end_series) current = await act({ type: 'end_series' });
   current = await act({ type: 'draw_card' });
@@ -193,8 +209,8 @@ try {
   assert.equal(current.type, 'position');
   assert.equal(current.fen.split(' ')[1], 'b');
   assert.equal(current.active_card, null);
-  assert.equal(current.player_decks.white.discard_count, 2);
-  assert.equal(current.player_decks.black.discard_count, 1);
+  assert.equal(current.player_decks.white.discard_count, 3);
+  assert.equal(current.player_decks.black.discard_count, 2);
   assert(current.captured_pieces.includes('bP'));
   assert.equal(current.classic_stats.last_capture.first_blood, true);
   assert.equal(current.classic_stats.last_capture.streak, 1);

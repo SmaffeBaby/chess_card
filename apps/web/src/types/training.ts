@@ -14,7 +14,7 @@ export type HistoryEntry = {
   index: number;
   player: PlayerColor;
   card: PlayingCard | null;
-  kind: 'draw' | 'move' | 'restore' | 'resign' | 'end_series';
+  kind: 'draw' | 'redraw' | 'move' | 'restore' | 'resign' | 'end_series';
   label: string;
   from: string | null;
   to: string | null;
@@ -27,7 +27,7 @@ export type TrainingCommand =
   | { type: 'respond_takeback'; accept: boolean }
   | { type: 'seek'; index: number }
   | { type: 'restore'; role: string; square: string }
-  | { type: 'draw_card' | 'end_series' | 'undo' | 'redo' | 'reset' | 'resign' | 'ping' };
+  | { type: 'draw_card' | 'redraw_card' | 'end_series' | 'undo' | 'redo' | 'reset' | 'resign' | 'ping' };
 
 export type PieceStats = {
   start_square: string;
@@ -81,6 +81,8 @@ export type TrainingPosition = {
   discarded_cards: DiscardedCard[];
   player_decks: PlayerDecks | null;
   can_end_series: boolean;
+  can_redraw: boolean;
+  redraws_used: Record<PlayerColor, boolean> | null;
   moved_squares: string[];
   captured_pieces: string[];
   capture_moves: string[];

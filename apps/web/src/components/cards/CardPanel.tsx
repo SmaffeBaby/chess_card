@@ -10,10 +10,11 @@ interface CardPanelProps {
   position: TrainingPosition;
   disabled: boolean;
   onDraw: () => void;
+  onRedraw: () => void;
   onEndSeries: () => void;
 }
 
-function PlayerDeck({ color, deck, active, onOpen }: { color: PlayerColor; deck: DeckView; active: boolean; onOpen: (collection: Collection) => void }) {
+function PlayerDeck({ color, deck, active, redrawUsed, onOpen }: { color: PlayerColor; deck: DeckView; active: boolean; redrawUsed?: boolean; onOpen: (collection: Collection) => void }) {
   const name = color === 'white' ? 'Белые' : 'Чёрные';
   const owner = color === 'white' ? 'белых' : 'чёрных';
   return <section aria-label={`Карты ${owner}`} className={`min-w-0 rounded-xl border p-2.5 ${active ? 'border-[#6a8878] bg-muted' : 'border-border bg-white/40'}`}>
@@ -28,11 +29,12 @@ function PlayerDeck({ color, deck, active, onOpen }: { color: PlayerColor; deck:
         <span className="w-10 transition-transform group-hover:-translate-y-0.5">{deck.last_discard ? <PlayingCard card={deck.last_discard} small responsive /> : <span aria-hidden="true" className="grid h-14 w-10 place-items-center rounded-lg border border-dashed border-border opacity-50">—</span>}</span>
       </button>
     </div>
+    {redrawUsed !== undefined && <p className={`mt-1 text-center text-xs ${redrawUsed ? 'opacity-55' : 'font-medium text-primary'}`}>Замена · {redrawUsed ? '0/1' : '1/1'}</p>}
     {deck.shuffle_count > 0 && <p className="mt-1 text-center text-[10px] opacity-65">Перемешиваний: {deck.shuffle_count}</p>}
   </section>;
 }
 
-export function CardPanel({ position: p, disabled, onDraw, onEndSeries }: CardPanelProps) {
+export function CardPanel({ position: p, disabled, onDraw, onRedraw, onEndSeries }: CardPanelProps) {
   const [collection, setCollection] = useState<Collection | null>(null);
   const rank = p.active_card?.rank;
   const faceCard = rank && ['J', 'Q', 'K'].includes(rank);
@@ -46,7 +48,7 @@ export function CardPanel({ position: p, disabled, onDraw, onEndSeries }: CardPa
     </div>
     {p.active_card && <div className="flex justify-center"><PlayingCard card={p.active_card} responsive /></div>}
     {p.player_decks ? <div className="grid grid-cols-2 gap-2">
-      {(['white', 'black'] as const).map(color => <PlayerDeck key={color} color={color} deck={p.player_decks![color]} active={!p.outcome && turn === color} onOpen={setCollection} />)}
+      {(['white', 'black'] as const).map(color => <PlayerDeck key={color} color={color} deck={p.player_decks![color]} active={!p.outcome && turn === color} redrawUsed={p.redraws_used?.[color]} onOpen={setCollection} />)}
     </div> : <>
       <div className="flex items-start justify-center gap-5 sm:gap-8">
         <button type="button" aria-label="Посмотреть карты в колоде" onClick={() => setCollection({ mode: 'deck' })} className="group flex flex-col items-center gap-2 rounded-lg p-1 focus-visible:outline-2 focus-visible:outline-primary">
@@ -63,9 +65,13 @@ export function CardPanel({ position: p, disabled, onDraw, onEndSeries }: CardPa
       {p.shuffle_count > 0 && <p className="text-center text-xs opacity-60">Перемешиваний: {p.shuffle_count}</p>}
     </>}
     {p.can_draw && <Button className="h-11 w-full" disabled={disabled} onClick={onDraw}>Вытянуть карту{newRules ? whiteTurn ? ' белых' : ' чёрных' : ''}</Button>}
+    {p.active_card && p.redraws_used && <div>
+      <Button variant="outline" className="h-10 w-full" disabled={disabled || !p.can_redraw} onClick={onRedraw}>Перевытянуть карту</Button>
+      <p className="mt-1 text-xs opacity-70">{p.redraws_used[turn] ? 'Замена карты уже использована.' : 'Один раз за партию, до первого действия по карте.'}</p>
+    </div>}
     {p.active_card && <div className="rounded-xl bg-muted p-3 text-sm">
-      {faceCard ? 'Сделайте один ход или восстановите потерянную фигуру.' : newRules && rank === 'A' ? 'До двух ходов одной фигурой.' : newRules ? `Ходите разными фигурами. Осталось действий: ${p.moves_remaining}.` : `Сделайте ход фигурами. Осталось действий: ${p.moves_remaining}.`}
-      {newRules && p.moved_squares.length > 0 && <p className="mt-1 font-medium text-primary">{rank === 'A' ? 'Следующий ход с клетки' : 'Уже ходили'} {p.moved_squares.join(', ')}</p>}
+      {faceCard ? 'Сделайте один ход или восстановите потерянную фигуру.' : newRules && rank === 'A' ? 'До двух ходов одной или двумя разными фигурами.' : newRules ? `Ходите разными фигурами. Осталось действий: ${p.moves_remaining}.` : `Сделайте ход фигурами. Осталось действий: ${p.moves_remaining}.`}
+      {newRules && rank !== 'A' && p.moved_squares.length > 0 && <p className="mt-1 font-medium text-primary">Уже ходили {p.moved_squares.join(', ')}</p>}
       {rank === 'J' && newRules ? <p className="mt-1 opacity-70">Можно вернуть пешку, коня или слона.</p> : rank === 'J' || rank === 'Q' ? <p className="mt-1 opacity-70">Ферзя можно восстановить только картой K.</p> : null}
       {faceCard && !p.restore_options.length && <p className="mt-1 opacity-70">Сейчас нет фигур, доступных для восстановления.</p>}
       {newRules && !faceCard && <p className="mt-1 opacity-70">Взятие или шах завершает серию.</p>}
@@ -75,13 +81,14 @@ export function CardPanel({ position: p, disabled, onDraw, onEndSeries }: CardPa
       <summary className="cursor-pointer font-medium">Правила карт</summary>
       <ul className="mt-3 list-disc space-y-2 pl-4 opacity-75">
         {newRules ? <>
-          <li>A — до двух ходов одной фигурой.</li>
+          <li>A — до двух ходов одной или двумя разными фигурами.</li>
           <li>2, 3, 4 — до соответствующего числа ходов разными фигурами.</li>
           <li>J — один ход или восстановление пешки, коня либо слона.</li>
           <li>Q — один ход или восстановление любой фигуры, кроме ферзя и короля.</li>
           <li>K — один ход или восстановление любой фигуры, кроме короля.</li>
           <li>Взятие и шах завершают серию.</li>
           <li>У каждого игрока своя колода из 14 карт и своя бита. Когда колода опустеет, перемешивается только его бита.</li>
+          <li>Один раз за партию каждый игрок может сбросить вытянутую карту до первого действия и взять следующую.</li>
         </> : <>
           <li>2, 3, 4 — столько ходов любыми своими фигурами. A — один ход.</li>
           <li>J и Q — один ход или восстановление потерянной фигуры, кроме ферзя. K разрешает вернуть и ферзя.</li>

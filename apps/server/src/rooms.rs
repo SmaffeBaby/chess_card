@@ -517,6 +517,7 @@ async fn handle(
     let result = match command {
         ClientMessage::Resign => game.resign(color),
         ClientMessage::DrawCard => game.draw_card(),
+        ClientMessage::RedrawCard => game.redraw_card(),
         ClientMessage::EndSeries => game.end_series(),
         ClientMessage::Restore { role, square } => game.restore(&role, &square),
         ClientMessage::Move { uci, confirm_check } => match game.play(&uci, confirm_check) {

@@ -8,6 +8,7 @@ pub enum ClientMessage {
         confirm_check: bool,
     },
     DrawCard,
+    RedrawCard,
     EndSeries,
     Restore {
         role: String,

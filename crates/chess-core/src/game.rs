@@ -22,6 +22,8 @@ struct State {
     moved_squares: Vec<String>,
     #[serde(default)]
     handover_fen: Option<String>,
+    #[serde(default)]
+    redraws_used: PlayerRedraws,
     active: Option<Card>,
     remaining: u8,
     #[serde(with = "captured_serde")]
@@ -41,6 +43,7 @@ impl Default for State {
             black_deck: Some(Deck::with_suits(&[Suit::Clubs, Suit::Spades])),
             moved_squares: Vec::new(),
             handover_fen: None,
+            redraws_used: PlayerRedraws::default(),
             active: None,
             remaining: 0,
             captured: Vec::new(),
@@ -71,6 +74,15 @@ impl State {
 
     fn new_card_rules(&self) -> bool {
         self.black_deck.is_some()
+    }
+
+    fn can_redraw(&self) -> bool {
+        self.new_card_rules()
+            && self.outcome.is_none()
+            && self
+                .active
+                .is_some_and(|card| self.remaining == card.rank.moves())
+            && !self.redraws_used.used(self.position.turn())
     }
 }
 
@@ -143,6 +155,30 @@ pub struct PlayerDecks {
     pub black: DeckView,
 }
 
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+pub struct PlayerRedraws {
+    pub white: bool,
+    pub black: bool,
+}
+
+impl PlayerRedraws {
+    fn used(&self, color: Color) -> bool {
+        if color == Color::White {
+            self.white
+        } else {
+            self.black
+        }
+    }
+
+    fn mark_used(&mut self, color: Color) {
+        if color == Color::White {
+            self.white = true;
+        } else {
+            self.black = true;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SeriesEndReason {
@@ -179,6 +215,8 @@ pub struct GameView {
     pub discarded_cards: Vec<DiscardedCard>,
     pub player_decks: Option<PlayerDecks>,
     pub can_end_series: bool,
+    pub can_redraw: bool,
+    pub redraws_used: Option<PlayerRedraws>,
     pub moved_squares: Vec<String>,
     pub captured_pieces: Vec<String>,
     pub capture_moves: Vec<String>,
@@ -197,15 +235,12 @@ fn from_setup(setup: shakmaty::Setup) -> Result<Chess, String> {
 }
 
 fn card_move_allowed(rank: Rank, moved: &[String], m: Move) -> bool {
-    if moved.is_empty() {
+    if rank == Rank::A || moved.is_empty() {
         return true;
     }
     let Some(from) = m.from() else {
         return false;
     };
-    if rank == Rank::A {
-        return moved[0] == from.to_string();
-    }
     if moved.contains(&from.to_string()) {
         return false;
     }
@@ -218,7 +253,7 @@ fn card_move_allowed(rank: Rank, moved: &[String], m: Move) -> bool {
 fn moved_after(rank: Rank, moved: &[String], m: Move) -> Vec<String> {
     let uci = UciMove::from_move(m, CastlingMode::Standard).to_string();
     let destination = uci[2..4].to_string();
-    // On an ace the king remains the chosen figure when castling.
+    // The ace allows either piece to move on the second action.
     if rank == Rank::A {
         return vec![destination];
     }
@@ -407,7 +442,9 @@ impl Game {
             classic_stats: Some({
                 let card_mate = self.mode == GameMode::Cards
                     && s.outcome.is_some()
-                    && s.event.as_ref().is_some_and(|action| action.kind == "draw")
+                    && s.event
+                        .as_ref()
+                        .is_some_and(|action| matches!(action.kind.as_str(), "draw" | "redraw"))
                     && s.position.is_checkmate();
                 crate::classic_stats::calculate(
                     self.past
@@ -460,6 +497,8 @@ impl Game {
                 && s.active.is_some()
                 && s.handover_fen.is_some()
                 && s.outcome.is_none(),
+            can_redraw: s.can_redraw(),
+            redraws_used: s.new_card_rules().then_some(s.redraws_used),
             moved_squares: s.moved_squares.clone(),
             can_draw: self.mode == GameMode::Cards && s.active.is_none() && s.outcome.is_none(),
             in_check: s.position.is_check(),
@@ -545,6 +584,28 @@ impl Game {
         }
         self.checkpoint();
         let color = self.state.position.turn();
+        let card = self.take_card(color);
+        self.activate_card(color, card, "draw", "Вытянута карта");
+        Ok(())
+    }
+
+    pub fn redraw_card(&mut self) -> Result<(), String> {
+        if !self.state.can_redraw() {
+            return Err(
+                "Перевытягивание доступно один раз за партию до первого действия по карте".into(),
+            );
+        }
+        self.checkpoint();
+        let color = self.state.position.turn();
+        // Draw before discarding the active card so a reshuffle cannot return it.
+        let replacement = self.take_card(color);
+        self.finish_card();
+        self.state.redraws_used.mark_used(color);
+        self.activate_card(color, replacement, "redraw", "Карта перевытянута");
+        Ok(())
+    }
+
+    fn take_card(&mut self, color: Color) -> Card {
         if self.state.deck_for(color).draw.is_empty() {
             if self.state.new_card_rules() {
                 self.state
@@ -554,11 +615,13 @@ impl Game {
                 self.state.discarded.clear();
             }
         }
-        let card = self
-            .state
+        self.state
             .deck_for_mut(color)
             .take()
-            .expect("the player's cards are in draw or discard");
+            .expect("the player's cards are in draw or discard")
+    }
+
+    fn activate_card(&mut self, color: Color, card: Card, kind: &str, label: &str) {
         self.state.remaining = if card.rank == Rank::A && !self.state.new_card_rules() {
             1
         } else {
@@ -569,8 +632,8 @@ impl Game {
         self.state.event = Some(HistoryAction {
             player: player_name(self.state.position.turn()).into(),
             card: Some(card),
-            kind: "draw".into(),
-            label: "Вытянута карта".into(),
+            kind: kind.into(),
+            label: label.into(),
             from: None,
             to: None,
             forfeited_moves: 0,
@@ -591,7 +654,6 @@ impl Game {
             );
             self.finish_card();
         }
-        Ok(())
     }
     /// Returns the number of forfeited moves when confirmation is required.
     /// The position and history remain unchanged until the move is confirmed.
@@ -617,14 +679,7 @@ impl Game {
                 .active
                 .is_some_and(|card| !card_move_allowed(card.rank, &self.state.moved_squares, m))
         {
-            return Err(
-                if self.state.active.is_some_and(|card| card.rank == Rank::A) {
-                    "Туз позволяет продолжить ход только той же фигурой"
-                } else {
-                    "Эта фигура уже ходила по текущей карте"
-                }
-                .into(),
-            );
+            return Err("Эта фигура уже ходила по текущей карте".into());
         }
         let mut next = self.state.position.clone();
         next.play_unchecked(m);
@@ -1874,16 +1929,101 @@ mod balanced_card_tests {
         draw(&mut game, Rank::A);
         assert_eq!(game.view().moves_remaining, 2);
         game.play("g8f6", false).unwrap();
-        assert!(game.play("b8c6", false).is_err());
-        assert!(
-            game.view()
-                .legal_moves
-                .iter()
-                .all(|uci| uci.starts_with("f6"))
-        );
-        game.play("f6g8", false).unwrap();
+        assert!(game.view().legal_moves.contains(&"f6g8".into()));
+        assert!(game.view().legal_moves.contains(&"b8c6".into()));
+        game.play("b8c6", false).unwrap();
         assert_eq!(game.state.position.turn(), Color::White);
         assert_eq!(game.view().player_decks.unwrap().black.discard_count, 1);
+    }
+
+    #[test]
+    fn ace_can_move_the_same_piece_twice_or_two_different_pieces() {
+        for second in ["f3g1", "b1c3"] {
+            let mut game = Game::default();
+            draw(&mut game, Rank::A);
+            game.play("g1f3", false).unwrap();
+            assert!(game.view().legal_moves.contains(&second.into()));
+            assert!(!game.view().can_redraw);
+            assert!(game.redraw_card().is_err());
+            game.play(second, false).unwrap();
+            assert_eq!(game.state.position.turn(), Color::Black);
+            assert!(game.view().can_draw);
+        }
+    }
+
+    #[test]
+    fn redraw_is_independent_per_player_and_tracks_history() {
+        let mut game = Game::default();
+        assert!(game.redraw_card().is_err());
+        draw(&mut game, Rank::J);
+        let original = game.state.active.unwrap();
+        let before = game.view().fen;
+        // Put a four on top so the replacement also tests the new move allowance.
+        let cards = &mut game.state.deck.draw;
+        let index = cards
+            .iter()
+            .position(|card| card.rank == Rank::Four)
+            .unwrap();
+        let last = cards.len() - 1;
+        cards.swap(index, last);
+        let replacement = cards[last];
+        assert!(game.view().can_redraw);
+        game.redraw_card().unwrap();
+        assert_eq!(game.view().fen, before);
+        assert_eq!(game.state.active, Some(replacement));
+        assert_eq!(game.state.remaining, 4);
+        assert_eq!(game.state.deck.discard, vec![original]);
+        assert_eq!(game.state.deck.draw.len(), 12);
+        assert_eq!(game.state.discarded[0].player, "white");
+        assert_eq!(game.view().history.last().unwrap().action.kind, "redraw");
+        assert!(game.state.redraws_used.white && !game.state.redraws_used.black);
+        assert!(!game.view().can_redraw);
+        assert!(game.redraw_card().is_err());
+        game.undo();
+        assert!(game.view().can_redraw);
+        assert_eq!(game.state.active, Some(original));
+        game.redo();
+        assert!(!game.view().can_redraw);
+        let mut game: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        assert!(game.redraw_card().is_err());
+        game.play("e2e4", false).unwrap();
+        game.end_series().unwrap();
+        draw(&mut game, Rank::Q);
+        let black_original = game.state.active.unwrap();
+        assert!(game.view().can_redraw);
+        game.redraw_card().unwrap();
+        assert!(game.state.redraws_used.black);
+        assert_eq!(
+            game.state.deck_for(Color::Black).discard,
+            vec![black_original]
+        );
+        assert_eq!(game.state.deck.discard.len(), 2);
+        assert!(game.redraw_card().is_err());
+        game.reset();
+        assert!(!game.state.redraws_used.white && !game.state.redraws_used.black);
+        assert!(Game::new(GameMode::Classic).redraw_card().is_err());
+    }
+
+    #[test]
+    fn redraw_at_deck_boundary_does_not_recycle_rejected_card() {
+        let mut game = Game::default();
+        draw(&mut game, Rank::Two);
+        let original = game.state.active.unwrap();
+        let other_cards = std::mem::take(&mut game.state.deck.draw);
+        game.state.deck.discard.extend(other_cards.iter().copied());
+        game.state
+            .discarded
+            .extend(other_cards.into_iter().map(|card| DiscardedCard {
+                card,
+                player: "white".into(),
+            }));
+        game.redraw_card().unwrap();
+        assert_ne!(game.state.active, Some(original));
+        assert_eq!(game.state.deck.discard, vec![original]);
+        assert_eq!(game.state.discarded.len(), 1);
+        assert_eq!(game.state.deck.draw.len(), 12);
+        assert_eq!(game.state.deck.shuffles, 1);
+        assert_eq!(game.state.deck_for(Color::Black).draw.len(), 14);
     }
 
     #[test]
