@@ -2,11 +2,13 @@ import type { RoomState } from '@/types/rooms';
 export type CardRank = '2' | '3' | '4' | 'J' | 'Q' | 'K' | 'A';
 export type CardSuit = 'hearts' | 'diamonds' | 'clubs' | 'spades';
 export type PlayingCard = { rank: CardRank; suit: CardSuit };
-export type GameMode = '28card' | 'classic';
+export type GameMode = '28card' | '7hands' | 'classic';
 export type PlayerColor = 'white' | 'black';
 export type DiscardedCard = { card: PlayingCard; player: PlayerColor };
 export type DeckView = { deck_remaining: number; discard_count: number; last_discard: PlayingCard | null; shuffle_count: number; remaining_cards: PlayingCard[] };
 export type PlayerDecks = Record<PlayerColor, DeckView>;
+export type HandView = { cards: PlayingCard[]; count: number; can_exchange: boolean };
+export type PlayerHands = Record<PlayerColor, HandView>;
 export type RestoreOption = { role: string; square: string; piece: string };
 export type TacticalMove = { uci: string; kind: 'mate' | 'check' | 'capture' | 'escape'; capture: string | null; recapturable: boolean };
 
@@ -14,7 +16,7 @@ export type HistoryEntry = {
   index: number;
   player: PlayerColor;
   card: PlayingCard | null;
-  kind: 'draw' | 'redraw' | 'move' | 'restore' | 'resign' | 'end_series';
+  kind: 'draw' | 'redraw' | 'exchange_hand' | 'move' | 'restore' | 'resign' | 'end_series';
   label: string;
   from: string | null;
   to: string | null;
@@ -26,6 +28,8 @@ export type TrainingCommand =
   | { type: 'request_takeback' | 'cancel_takeback' }
   | { type: 'respond_takeback'; accept: boolean }
   | { type: 'seek'; index: number }
+  | { type: 'play_hand_card'; card: PlayingCard }
+  | { type: 'exchange_hand'; cards: PlayingCard[] }
   | { type: 'restore'; role: string; square: string }
   | { type: 'draw_card' | 'redraw_card' | 'end_series' | 'undo' | 'redo' | 'reset' | 'resign' | 'ping' };
 
@@ -80,6 +84,7 @@ export type TrainingPosition = {
   remaining_cards: PlayingCard[];
   discarded_cards: DiscardedCard[];
   player_decks: PlayerDecks | null;
+  player_hands: PlayerHands | null;
   can_end_series: boolean;
   can_redraw: boolean;
   redraws_used: Record<PlayerColor, boolean> | null;

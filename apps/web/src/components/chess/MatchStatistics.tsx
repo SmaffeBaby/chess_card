@@ -76,7 +76,7 @@ function PieceTable({ pieces, color }: { pieces: PieceStats[]; color: 'w' | 'b' 
   </section>;
 }
 
-export function MatchStatistics({ stats, outcome, onClose, cardMode = false }: { stats: ClassicStats; outcome: string; onClose: () => void; cardMode?: boolean }) {
+export function MatchStatistics({ stats, outcome, onClose, cardMode = false }: { stats: ClassicStats; outcome: string | null; onClose: () => void; cardMode?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
@@ -96,7 +96,7 @@ export function MatchStatistics({ stats, outcome, onClose, cardMode = false }: {
   return <dialog ref={dialog} onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="match-stats-title"
     className="fixed inset-0 m-auto max-h-[92dvh] w-[calc(100%-1rem)] max-w-3xl overflow-y-auto rounded-2xl border border-border bg-background text-foreground shadow-2xl backdrop:bg-[#11261e]/60 sm:w-[calc(100%-2rem)]">
     <header className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-border bg-[#f5f4ee] px-4 py-4 sm:px-6">
-      <div><p className="flex items-center gap-2 text-xs font-semibold text-primary"><Trophy size={15} /> Итоги партии</p><h2 id="match-stats-title" className="mt-1 text-xl font-bold sm:text-2xl">Статистика матча</h2><p className="mt-1 text-sm opacity-75">{outcome}</p></div>
+      <div><p className="flex items-center gap-2 text-xs font-semibold text-primary">{outcome ? <><Trophy size={15} /> Итоги партии</> : <><Activity size={15} /> Партия продолжается</>}</p><h2 id="match-stats-title" className="mt-1 text-xl font-bold sm:text-2xl">Статистика матча</h2>{outcome && <p className="mt-1 text-sm opacity-75">{outcome}</p>}</div>
       <Button variant="outline" size="sm" aria-label="Закрыть статистику" onClick={onClose} autoFocus><X size={18} /></Button>
     </header>
     <div className="space-y-5 p-4 sm:p-6">

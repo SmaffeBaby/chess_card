@@ -10,6 +10,7 @@ import { ALL_CARDS, PLAYER_SUITS, SUITS } from '@/constants/cards';
 interface CardCollectionDialogProps {
   mode: 'deck' | 'discard';
   playerDecks: PlayerDecks | null;
+  privateDeckOwner?: PlayerColor | null;
   initialPlayer?: PlayerColor;
   remainingCards: Card[];
   activeCard: Card | null;
@@ -17,7 +18,7 @@ interface CardCollectionDialogProps {
   onClose: () => void;
 }
 
-export function CardCollectionDialog({ mode, playerDecks, initialPlayer, remainingCards, activeCard, discardedCards, onClose }: CardCollectionDialogProps) {
+export function CardCollectionDialog({ mode, playerDecks, privateDeckOwner, initialPlayer, remainingCards, activeCard, discardedCards, onClose }: CardCollectionDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [filter, setFilter] = useState<PlayerColor | 'all'>(playerDecks ? initialPlayer ?? 'white' : 'all');
   const [sortBy, setSortBy] = useState<CardSort>(mode === 'discard' ? 'discard' : 'suit');
@@ -47,7 +48,7 @@ export function CardCollectionDialog({ mode, playerDecks, initialPlayer, remaini
       <Button variant="outline" size="sm" aria-label="Закрыть окно карт" onClick={onClose} autoFocus><X size={18} /></Button>
     </div>
     {(discard || playerDecks) && <div role="group" aria-label="Фильтр по игроку" className="mt-5 flex flex-wrap gap-2">
-      {([['all', 'Все'], ['white', 'Белые'], ['black', 'Чёрные']] as const).filter(([value]) => !playerDecks || value !== 'all').map(([value, label]) =>
+      {([['all', 'Все'], ['white', 'Белые'], ['black', 'Чёрные']] as const).filter(([value]) => (!playerDecks || value !== 'all') && (discard || !privateDeckOwner || value === privateDeckOwner)).map(([value, label]) =>
         <Button key={value} size="sm" variant={filter === value ? 'default' : 'outline'} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</Button>
       )}
     </div>}

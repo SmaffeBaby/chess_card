@@ -81,6 +81,20 @@ async fn session(mut socket: WebSocket, state: AppState, mode: GameMode) {
                         Err(message) => ServerMessage::Error { message },
                     }
                 }
+                Ok(ClientMessage::ExchangeHand { cards }) => {
+                    let mut board = state.games.games.get_mut(&id).unwrap();
+                    match board.exchange_hand(&cards) {
+                        Ok(()) => position_message(&board),
+                        Err(message) => ServerMessage::Error { message },
+                    }
+                }
+                Ok(ClientMessage::PlayHandCard { card }) => {
+                    let mut board = state.games.games.get_mut(&id).unwrap();
+                    match board.play_hand_card(card) {
+                        Ok(()) => position_message(&board),
+                        Err(message) => ServerMessage::Error { message },
+                    }
+                }
                 Ok(ClientMessage::EndSeries) => {
                     let mut board = state.games.games.get_mut(&id).unwrap();
                     match board.end_series() {

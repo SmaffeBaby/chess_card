@@ -9,6 +9,12 @@ pub enum ClientMessage {
     },
     DrawCard,
     RedrawCard,
+    ExchangeHand {
+        cards: Vec<chess_core::cards::Card>,
+    },
+    PlayHandCard {
+        card: chess_core::cards::Card,
+    },
     EndSeries,
     Restore {
         role: String,

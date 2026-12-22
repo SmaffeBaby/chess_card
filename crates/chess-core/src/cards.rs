@@ -85,6 +85,11 @@ impl Deck {
         deck
     }
 
+    pub fn return_cards(&mut self, cards: impl IntoIterator<Item = Card>) {
+        self.draw.extend(cards);
+        self.draw.shuffle(&mut self.rng);
+    }
+
     pub fn take(&mut self) -> Option<Card> {
         if self.draw.is_empty() && !self.discard.is_empty() {
             std::mem::swap(&mut self.draw, &mut self.discard);

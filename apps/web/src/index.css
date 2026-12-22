@@ -23,3 +23,52 @@ body { margin: 0; min-width: 320px; }
 @media (prefers-reduced-motion: reduce) {
   .kill-announcement, .kill-square-glow { animation: none; }
 }
+
+@keyframes hand-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes hand-window-in {
+  from { opacity: 0; transform: translateY(8px) scale(.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes hand-deal-in {
+  from { opacity: 0; translate: 0 -12px; scale: .8; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+@keyframes hand-played-in {
+  0% { opacity: 0; }
+  18%, 68% { opacity: 1; }
+  100% { opacity: 0; visibility: hidden; }
+}
+.hand-overlay { animation: hand-overlay-in 180ms ease-out both; }
+.hand-window { animation: hand-window-in 220ms ease-out both; }
+.hand-deal { animation: hand-deal-in 260ms ease-out both; }
+.hand-played { animation: hand-played-in 850ms ease both; }
+@media (prefers-reduced-motion: reduce) {
+  .hand-overlay, .hand-window, .hand-deal { animation: none; }
+  .hand-played { display: none; }
+}
+
+@media (width < 64rem) {
+  .app-shell:has(.game-board-page) {
+    padding-top: max(.375rem, env(safe-area-inset-top));
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+  .app-shell:has(.game-board-page) > .app-header { display: contents; }
+  .app-shell:has(.game-board-page) .app-header-navigation { display: none; }
+  .game-board-tabs {
+    position: sticky;
+    top: env(safe-area-inset-top, 0px);
+    z-index: 20;
+  }
+}
+
+@media (orientation: landscape) and (480px <= width < 64rem) and (height <= 600px) {
+  .game-board-layout {
+    grid-template-columns: minmax(0, min(55vw, calc(100dvh - 62px))) minmax(0, 1fr);
+    gap: .75rem;
+  }
+  .game-board-surface { margin-inline: 0; }
+  .game-board-tabs { top: .375rem; }
+}

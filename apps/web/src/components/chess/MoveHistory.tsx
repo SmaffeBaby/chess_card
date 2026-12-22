@@ -25,9 +25,13 @@ export function MoveHistory({ entries, currentIndex, lastIndex, reviewing, disab
       container.scrollTop = button.offsetTop + button.offsetHeight - container.clientHeight;
     }
   }, [currentIndex]);
-  const groups: { draw: HistoryEntry; steps: HistoryEntry[] }[] = [];
+  const groups: { draw: HistoryEntry; steps: HistoryEntry[]; number: number }[] = [];
+  let cardNumber = 0;
   for (const entry of entries) {
-    if (entry.kind === 'draw' || !entry.card) groups.push({ draw: entry, steps: [] });
+    if (entry.kind === 'draw' || !entry.card) {
+      if (entry.kind === 'draw') cardNumber++;
+      groups.push({ draw: entry, steps: [], number: cardNumber });
+    }
     else groups.at(-1)?.steps.push(entry);
   }
   return <section aria-label="История ходов" className="mb-4 rounded-2xl border border-border bg-white/40 p-5">
@@ -41,7 +45,7 @@ export function MoveHistory({ entries, currentIndex, lastIndex, reviewing, disab
         <button type="button" disabled={disabled} onClick={() => onSelect(0)} aria-current={currentIndex === 0 ? 'step' : undefined} className={`w-full rounded-lg border px-3 py-2 text-left text-sm disabled:opacity-50 ${currentIndex === 0 ? 'border-primary bg-muted' : 'border-border hover:bg-muted'}`}>
           Начальная позиция
         </button>
-        {groups.map((group, number) => {
+        {groups.map(group => {
           const card = group.draw.card;
           const suit = card ? SUITS[card.suit] : null;
           const rows = [group.draw, ...group.steps];
@@ -52,7 +56,7 @@ export function MoveHistory({ entries, currentIndex, lastIndex, reviewing, disab
               return <button key={entry.index} ref={selected ? active : undefined} type="button" disabled={disabled} onClick={() => onSelect(entry.index)} aria-current={selected ? 'step' : undefined}
                 className={`block w-full rounded-lg border px-3 py-2 text-left text-sm transition-colors disabled:opacity-50 ${selected ? 'border-primary bg-muted' : 'border-transparent hover:bg-muted'} ${future ? 'opacity-50' : ''}`}>
                 {entry.kind === 'draw' && card && suit ? <span className="flex items-center justify-between gap-2 font-medium">
-                  <span>{number + 1}. {entry.player === 'white' ? 'Белые' : 'Чёрные'}</span>
+                  <span>{group.number}. {entry.player === 'white' ? 'Белые' : 'Чёрные'}</span>
                   <span aria-label={`${card.rank} ${suit.name}`} className={suit.red ? 'text-[#b43f43]' : ''}>{card.rank} {suit.symbol}</span>
                 </span> : entry.kind === 'redraw' && entry.card ? <span className="flex items-center justify-between gap-2 pl-2">
                   <span>{entry.label}</span>

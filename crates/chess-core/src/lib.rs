@@ -10,6 +10,8 @@ pub enum GameMode {
     #[default]
     #[serde(rename = "28card")]
     Cards,
+    #[serde(rename = "7hands")]
+    SevenHands,
     #[serde(rename = "classic")]
     Classic,
 }

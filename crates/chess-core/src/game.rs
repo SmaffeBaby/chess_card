@@ -24,6 +24,8 @@ struct State {
     handover_fen: Option<String>,
     #[serde(default)]
     redraws_used: PlayerRedraws,
+    #[serde(default)]
+    hands: PlayerHands,
     active: Option<Card>,
     remaining: u8,
     #[serde(with = "captured_serde")]
@@ -44,6 +46,7 @@ impl Default for State {
             moved_squares: Vec::new(),
             handover_fen: None,
             redraws_used: PlayerRedraws::default(),
+            hands: PlayerHands::default(),
             active: None,
             remaining: 0,
             captured: Vec::new(),
@@ -155,6 +158,59 @@ pub struct PlayerDecks {
     pub black: DeckView,
 }
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Hand {
+    cards: Vec<Card>,
+    exchanged: bool,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct PlayerHands {
+    white: Hand,
+    black: Hand,
+}
+
+impl PlayerHands {
+    fn get(&self, color: Color) -> &Hand {
+        if color == Color::White {
+            &self.white
+        } else {
+            &self.black
+        }
+    }
+
+    fn get_mut(&mut self, color: Color) -> &mut Hand {
+        if color == Color::White {
+            &mut self.white
+        } else {
+            &mut self.black
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct HandView {
+    pub cards: Vec<Card>,
+    pub count: usize,
+    pub can_exchange: bool,
+}
+
+impl From<&Hand> for HandView {
+    fn from(hand: &Hand) -> Self {
+        Self {
+            cards: hand.cards.clone(),
+            count: hand.cards.len(),
+            can_exchange: hand.cards.len() == 7 && !hand.exchanged,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct PlayerHandViews {
+    pub white: HandView,
+    pub black: HandView,
+}
+
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub struct PlayerRedraws {
     pub white: bool,
@@ -214,6 +270,7 @@ pub struct GameView {
     pub remaining_cards: Vec<Card>,
     pub discarded_cards: Vec<DiscardedCard>,
     pub player_decks: Option<PlayerDecks>,
+    pub player_hands: Option<PlayerHandViews>,
     pub can_end_series: bool,
     pub can_redraw: bool,
     pub redraws_used: Option<PlayerRedraws>,
@@ -357,6 +414,9 @@ impl Game {
         if mode == GameMode::Classic {
             game.state.deck.draw.clear();
             game.state.black_deck = None;
+        } else if mode == GameMode::SevenHands {
+            game.refill_hand(Color::White);
+            game.refill_hand(Color::Black);
         }
         game
     }
@@ -414,6 +474,12 @@ impl Game {
                 }
                 .into(),
             });
+            if self.mode == GameMode::SevenHands
+                && self.state.outcome.is_none()
+                && self.state.hands.get(owner).cards.is_empty()
+            {
+                self.refill_hand(owner);
+            }
         }
         self.state.remaining = 0;
         self.state.moved_squares.clear();
@@ -440,7 +506,7 @@ impl Game {
         GameView {
             mode: self.mode,
             classic_stats: Some({
-                let card_mate = self.mode == GameMode::Cards
+                let card_mate = self.mode != GameMode::Classic
                     && s.outcome.is_some()
                     && s.event
                         .as_ref()
@@ -497,8 +563,13 @@ impl Game {
                 && s.active.is_some()
                 && s.handover_fen.is_some()
                 && s.outcome.is_none(),
-            can_redraw: s.can_redraw(),
-            redraws_used: s.new_card_rules().then_some(s.redraws_used),
+            player_hands: (self.mode == GameMode::SevenHands).then(|| PlayerHandViews {
+                white: HandView::from(&s.hands.white),
+                black: HandView::from(&s.hands.black),
+            }),
+            can_redraw: self.mode == GameMode::Cards && s.can_redraw(),
+            redraws_used: (self.mode == GameMode::Cards && s.new_card_rules())
+                .then_some(s.redraws_used),
             moved_squares: s.moved_squares.clone(),
             can_draw: self.mode == GameMode::Cards && s.active.is_none() && s.outcome.is_none(),
             in_check: s.position.is_check(),
@@ -577,7 +648,7 @@ impl Game {
 
     pub fn draw_card(&mut self) -> Result<(), String> {
         if self.mode != GameMode::Cards {
-            return Err("В классических шахматах карты не используются".into());
+            return Err("В этом режиме вытягивание одной карты недоступно".into());
         }
         if self.state.active.is_some() || self.state.outcome.is_some() {
             return Err("Сначала завершите розыгрыш текущей карты".into());
@@ -590,7 +661,7 @@ impl Game {
     }
 
     pub fn redraw_card(&mut self) -> Result<(), String> {
-        if !self.state.can_redraw() {
+        if self.mode != GameMode::Cards || !self.state.can_redraw() {
             return Err(
                 "Перевытягивание доступно один раз за партию до первого действия по карте".into(),
             );
@@ -603,6 +674,113 @@ impl Game {
         self.state.redraws_used.mark_used(color);
         self.activate_card(color, replacement, "redraw", "Карта перевытянута");
         Ok(())
+    }
+
+    fn refill_hand(&mut self, color: Color) {
+        let cards = (0..7).map(|_| self.take_card(color)).collect();
+        *self.state.hands.get_mut(color) = Hand {
+            cards,
+            exchanged: false,
+        };
+    }
+
+    fn hand_turn(&self) -> Result<Color, String> {
+        if self.mode != GameMode::SevenHands
+            || self.state.active.is_some()
+            || self.state.outcome.is_some()
+        {
+            return Err("Выбор карт руки сейчас недоступен".into());
+        }
+        Ok(self.state.position.turn())
+    }
+
+    pub fn exchange_hand(&mut self, cards: &[Card]) -> Result<(), String> {
+        let color = self.hand_turn()?;
+        let hand = self.state.hands.get(color);
+        if hand.cards.len() != 7 || hand.exchanged {
+            return Err("Замена доступна один раз при получении новой руки".into());
+        }
+        if cards.is_empty()
+            || cards.len() > 2
+            || (cards.len() == 2 && cards[0] == cards[1])
+            || cards.iter().any(|card| !hand.cards.contains(card))
+        {
+            return Err("Выберите одну или две разные карты из руки".into());
+        }
+        self.checkpoint();
+        // Take all replacements before returning rejected cards to avoid drawing them again.
+        for card in cards {
+            let replacement = self.take_card(color);
+            let hand = self.state.hands.get_mut(color);
+            let index = hand
+                .cards
+                .iter()
+                .position(|candidate| candidate == card)
+                .unwrap();
+            hand.cards[index] = replacement;
+        }
+        self.state
+            .deck_for_mut(color)
+            .return_cards(cards.iter().copied());
+        self.state.hands.get_mut(color).exchanged = true;
+        self.state.event = Some(HistoryAction {
+            player: player_name(color).into(),
+            card: None,
+            kind: "exchange_hand".into(),
+            label: format!(
+                "{} · Замена карт: {}",
+                if color == Color::White {
+                    "Белые"
+                } else {
+                    "Чёрные"
+                },
+                cards.len()
+            ),
+            from: None,
+            to: None,
+            forfeited_moves: 0,
+        });
+        Ok(())
+    }
+
+    pub fn play_hand_card(&mut self, card: Card) -> Result<(), String> {
+        let color = self.hand_turn()?;
+        let index = self
+            .state
+            .hands
+            .get(color)
+            .cards
+            .iter()
+            .position(|candidate| *candidate == card)
+            .ok_or("Этой карты нет в вашей руке")?;
+        self.checkpoint();
+        self.state.hands.get_mut(color).cards.remove(index);
+        self.activate_card(color, card, "draw", "Выбрана карта из руки");
+        Ok(())
+    }
+
+    pub fn room_view(&self, player: &str) -> GameView {
+        let mut view = self.view();
+        if let Some(hands) = &mut view.player_hands {
+            let (opponent, opponent_deck) = if player == "white" {
+                (
+                    &mut hands.black,
+                    &mut view.player_decks.as_mut().unwrap().black,
+                )
+            } else {
+                (
+                    &mut hands.white,
+                    &mut view.player_decks.as_mut().unwrap().white,
+                )
+            };
+            opponent.cards.clear();
+            opponent.can_exchange = false;
+            opponent_deck.remaining_cards.clear();
+            view.remaining_cards.retain(|card| {
+                matches!(card.suit, Suit::Hearts | Suit::Diamonds) == (player == "white")
+            });
+        }
+        view
     }
 
     fn take_card(&mut self, color: Color) -> Card {
@@ -665,7 +843,7 @@ impl Game {
         if self.state.outcome.is_some() {
             return Err("Партия завершена".into());
         }
-        if self.mode == GameMode::Cards && self.state.active.is_none() {
+        if self.mode != GameMode::Classic && self.state.active.is_none() {
             return Err("В начале хода вытяните карту".into());
         }
         let uci: UciMove = uci.parse().map_err(|_| "Некорректный UCI".to_string())?;
@@ -780,7 +958,7 @@ impl Game {
         Ok(None)
     }
     pub fn end_series(&mut self) -> Result<(), String> {
-        if self.mode != GameMode::Cards || self.state.outcome.is_some() {
+        if self.mode == GameMode::Classic || self.state.outcome.is_some() {
             return Err("Досрочное завершение серии сейчас недоступно".into());
         }
         let fen = self
@@ -866,7 +1044,7 @@ impl Game {
             .collect()
     }
     pub fn restore(&mut self, role: &str, square: &str) -> Result<(), String> {
-        if self.mode != GameMode::Cards {
+        if self.mode == GameMode::Classic {
             return Err("В классических шахматах восстановление фигур недоступно".into());
         }
         let role = match role {
@@ -2169,5 +2347,127 @@ mod balanced_card_tests {
         );
         assert_eq!(game.view().discarded_cards.len(), 1);
         assert_eq!(game.view().discarded_cards[0].player, "black");
+    }
+}
+
+#[cfg(test)]
+mod seven_hands_tests {
+    use super::*;
+
+    #[test]
+    fn deals_independent_hands_and_exchanges_without_losing_cards() {
+        let mut game = Game::new(GameMode::SevenHands);
+        let white = game.state.hands.white.cards.clone();
+        let black = game.state.hands.black.cards.clone();
+        assert_eq!((white.len(), black.len()), (7, 7));
+        assert_eq!(game.view().deck_remaining, 14);
+        assert!(game.play("e2e4", false).is_err());
+        assert!(game.draw_card().is_err());
+        assert!(game.play_hand_card(black[0]).is_err());
+        assert!(game.exchange_hand(&[white[0], white[0]]).is_err());
+        assert!(game.exchange_hand(&white[..3]).is_err());
+        assert_eq!(game.view().history_index, 0);
+
+        game.exchange_hand(&white[..2]).unwrap();
+        assert_eq!(game.state.hands.white.cards.len(), 7);
+        assert_eq!(&game.state.hands.white.cards[2..], &white[2..]);
+        for card in &white[..2] {
+            assert!(game.state.deck.draw.contains(card));
+            assert!(!game.state.hands.white.cards.contains(card));
+        }
+        assert!(game.state.deck.discard.is_empty());
+        assert_eq!(game.state.hands.black.cards, black);
+        assert!(game.exchange_hand(&[white[2]]).is_err());
+        game.undo();
+        assert_eq!(game.state.hands.white.cards, white);
+        game.redo();
+        let mut game: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        assert!(!game.view().player_hands.unwrap().white.can_exchange);
+        let view = game.room_view("white");
+        let hands = view.player_hands.unwrap();
+        assert_eq!(hands.white.cards.len(), 7);
+        assert_eq!(hands.black.count, 7);
+        assert!(hands.black.cards.is_empty());
+        assert!(view.player_decks.unwrap().black.remaining_cards.is_empty());
+        assert_eq!(view.remaining_cards.len(), 7);
+
+        game.play_hand_card(white[2]).unwrap();
+        assert_eq!(game.view().active_card, Some(white[2]));
+        assert_eq!(game.view().moves_remaining, white[2].rank.moves());
+        assert_eq!(game.state.hands.white.cards.len(), 6);
+        assert!(game.redraw_card().is_err());
+        assert!(game.play_hand_card(white[3]).is_err());
+    }
+
+    #[test]
+    fn refills_after_seven_cards_and_recycles_each_deck_independently() {
+        let mut game = Game::new(GameMode::SevenHands);
+        for turn in 0..28 {
+            let color = game.state.position.turn();
+            let card = game.state.hands.get(color).cards[0];
+            game.play_hand_card(card).unwrap();
+            let uci = match (color, turn / 2 % 2) {
+                (Color::White, 0) => "g1f3",
+                (Color::White, _) => "f3g1",
+                (Color::Black, 0) => "g8f6",
+                (Color::Black, _) => "f6g8",
+            };
+            game.play(uci, false).unwrap();
+            if game.view().can_end_series {
+                game.end_series().unwrap();
+            }
+            for color in [Color::White, Color::Black] {
+                let deck = game.state.deck_for(color);
+                let hand = game.state.hands.get(color);
+                let all: Vec<_> = deck
+                    .draw
+                    .iter()
+                    .chain(&deck.discard)
+                    .chain(&hand.cards)
+                    .collect();
+                assert_eq!(all.len(), 14);
+                for card in &all {
+                    assert_eq!(all.iter().filter(|other| other == &card).count(), 1);
+                }
+            }
+            if turn == 12 {
+                assert_eq!(game.state.hands.white.cards.len(), 7);
+                assert_eq!(game.state.hands.black.cards.len(), 1);
+                assert_eq!(game.state.deck.draw.len(), 0);
+            }
+            if turn == 26 {
+                assert_eq!(game.state.deck.shuffles, 1);
+                assert_eq!(game.state.black_deck.as_ref().unwrap().shuffles, 0);
+            }
+        }
+        assert_eq!(game.view().shuffle_count, 2);
+        assert_eq!(game.view().discard_count, 0);
+        assert_eq!(game.view().deck_remaining, 14);
+        assert_eq!(game.view().player_hands.unwrap().black.count, 7);
+        assert!(game.view().classic_stats.is_some());
+        game.reset();
+        assert_eq!(game.view().mode, GameMode::SevenHands);
+        assert_eq!(game.view().shuffle_count, 0);
+    }
+
+    #[test]
+    fn exchange_with_empty_draw_pile_recycles_discard_but_not_rejected_cards() {
+        let mut game = Game::new(GameMode::SevenHands);
+        game.state.deck.discard = std::mem::take(&mut game.state.deck.draw);
+        let rejected = game.state.hands.white.cards[..2].to_vec();
+        game.exchange_hand(&rejected).unwrap();
+        assert_eq!(game.state.deck.shuffles, 1);
+        assert_eq!(game.state.deck.draw.len(), 7);
+        assert!(game.state.deck.discard.is_empty());
+        assert!(
+            rejected
+                .iter()
+                .all(|card| game.state.deck.draw.contains(card))
+        );
+        assert!(
+            rejected
+                .iter()
+                .all(|card| !game.state.hands.white.cards.contains(card))
+        );
     }
 }

@@ -3,18 +3,18 @@ import { useEffect, useRef, useState } from 'react';
 import { connectTrainingBoard } from '@/api/training';
 import type { TrainingConnection } from '@/api/training';
 import { CONNECTION_ERROR, INITIAL_FEN } from '@/constants/chess';
-import type { CaptureEvent, CheckConfirmation, GameMode, TrainingCommand, TrainingPosition } from '@/types/training';
+import type { CaptureEvent, CheckConfirmation, GameMode, PlayingCard, TrainingCommand, TrainingPosition } from '@/types/training';
 import { findLegalMove, getAvailableCastling } from '@/utils/chess';
 
 const initialPosition: TrainingPosition = {
   type: 'position', mode: '28card', fen: INITIAL_FEN, legal_moves: [], can_undo: false, can_redo: false,
   active_card: null, moves_remaining: 0, deck_remaining: 28, discard_count: 0,
   last_discard: null, shuffle_count: 0, can_draw: true, in_check: false,
-  restore_options: [], outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], player_decks: null, can_end_series: false, can_redraw: false, redraws_used: null, moved_squares: [], captured_pieces: [], capture_moves: [], tactical_moves: [], history: [], history_index: 0, history_length: 0, classic_stats: null,
+  restore_options: [], outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], player_decks: null, player_hands: null, can_end_series: false, can_redraw: false, redraws_used: null, moved_squares: [], captured_pieces: [], capture_moves: [], tactical_moves: [], history: [], history_index: 0, history_length: 0, classic_stats: null,
 };
 
 export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
-  const [position, setPosition] = useState<TrainingPosition>({ ...initialPosition, mode, can_draw: mode === '28card', deck_remaining: mode === '28card' ? 28 : 0 });
+  const [position, setPosition] = useState<TrainingPosition>({ ...initialPosition, mode, can_draw: mode === '28card', deck_remaining: mode === 'classic' ? 0 : mode === '7hands' ? 14 : 28 });
   const [announcement, setAnnouncement] = useState<CaptureEvent | null>(null);
   const lastCommand = useRef<TrainingCommand | null>(null);
   const [reviewing, setReviewing] = useState(false);
@@ -172,6 +172,8 @@ export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
     move, playUci, selectSquare, setSelectedSquare, confirmMove,
     cancelMove: () => setConfirmation(null),
     drawCard: () => (!roomId || position.room?.can_act) && send({ type: 'draw_card' }),
+    exchangeHand: (cards: PlayingCard[]) => canMove() && send({ type: 'exchange_hand', cards }),
+    playHandCard: (card: PlayingCard) => canMove() && send({ type: 'play_hand_card', card }),
     redrawCard: () => position.can_redraw && (!roomId || position.room?.can_act) && send({ type: 'redraw_card' }),
     endSeries: () => position.can_end_series && (!roomId || position.room?.can_act) && send({ type: 'end_series' }),
     requestTakeback: () => send({ type: 'request_takeback' }),

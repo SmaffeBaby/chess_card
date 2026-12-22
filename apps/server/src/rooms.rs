@@ -303,7 +303,7 @@ async fn snapshot(
     if let Some(index) = *preview {
         game.seek(index).map_err(|_| ())?;
     }
-    let view = game.view();
+    let view = game.room_view(color);
     let descriptor = info(&room, user);
     let turn = if view.fen.split_whitespace().nth(1) == Some("w") {
         "white"
@@ -518,6 +518,8 @@ async fn handle(
         ClientMessage::Resign => game.resign(color),
         ClientMessage::DrawCard => game.draw_card(),
         ClientMessage::RedrawCard => game.redraw_card(),
+        ClientMessage::ExchangeHand { cards } => game.exchange_hand(&cards),
+        ClientMessage::PlayHandCard { card } => game.play_hand_card(card),
         ClientMessage::EndSeries => game.end_series(),
         ClientMessage::Restore { role, square } => game.restore(&role, &square),
         ClientMessage::Move { uci, confirm_check } => match game.play(&uci, confirm_check) {
