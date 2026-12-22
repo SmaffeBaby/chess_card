@@ -1777,6 +1777,11 @@ mod classic_tests {
             (5, 11, 0)
         );
         assert_eq!((promoted.piece.as_str(), promoted.pawn_distance), ("wQ", 6));
+        assert_eq!(promoted.moves, 6);
+        assert_eq!(stats.comparison.white.captures, 5);
+        assert_eq!(stats.comparison.black.captures, 0);
+        assert_eq!(stats.pressure.samples, 11);
+        assert!(stats.comparison.white.cards.is_empty());
         let capture = stats.last_capture.unwrap();
         assert_eq!((capture.kills, capture.square.as_str()), (5, "b8"));
     }
@@ -1796,17 +1801,19 @@ mod classic_tests {
         game.play("e1g1", false).unwrap();
         game.play("e8c8", false).unwrap();
         let stats = game.view().classic_stats.unwrap();
-        for (start, end) in [("e1", "g1"), ("h1", "f1"), ("e8", "c8"), ("a8", "d8")] {
-            assert_eq!(
-                stats
-                    .pieces
-                    .iter()
-                    .find(|p| p.start_square == start)
-                    .unwrap()
-                    .square
-                    .as_deref(),
-                Some(end)
-            );
+        for (start, end, moves) in [
+            ("e1", "g1", 1),
+            ("h1", "f1", 0),
+            ("e8", "c8", 1),
+            ("a8", "d8", 0),
+        ] {
+            let piece = stats
+                .pieces
+                .iter()
+                .find(|p| p.start_square == start)
+                .unwrap();
+            assert_eq!(piece.square.as_deref(), Some(end));
+            assert_eq!(piece.moves, moves);
         }
         let mut game = custom("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1");
         game.play("e5d6", false).unwrap();
@@ -1851,10 +1858,14 @@ mod classic_tests {
         for uci in ["f2f3", "e7e5", "g2g4", "d8h4"] {
             game.play(uci, false).unwrap();
         }
+        let stats = game.view().classic_stats.unwrap();
+        assert_eq!(
+            (stats.comparison.white.checks, stats.comparison.black.checks),
+            (0, 1)
+        );
+        assert_eq!(stats.pressure.samples, 4);
         assert!(
-            game.view()
-                .classic_stats
-                .unwrap()
+            stats
                 .pieces
                 .iter()
                 .find(|p| p.start_square == "d8")
@@ -1967,14 +1978,29 @@ mod balanced_card_tests {
             .find(|piece| piece.start_square == "e3")
             .unwrap();
         assert_eq!((pawn.kills, pawn.deaths, pawn.streak), (2, 1, 0));
+        assert_eq!(pawn.moves, 2);
         assert_eq!(pawn.square.as_deref(), Some("e2"));
         assert_eq!(stats.material.last().unwrap().balance, material_before + 1);
+        assert_eq!(stats.comparison.white.captures, 2);
+        assert_eq!(stats.comparison.black.captures, 1);
+        assert_eq!(stats.comparison.white.restored, 1);
+        assert_eq!(stats.comparison.black.restored, 0);
+        let white_jack = stats
+            .comparison
+            .white
+            .cards
+            .iter()
+            .find(|card| card.rank == Rank::J)
+            .unwrap();
+        assert_eq!((white_jack.plays, white_jack.points), (1, 1));
+        assert_eq!(stats.pressure.samples, 5);
         assert!(stats.last_capture.is_none());
         game.undo();
+        let stats = game.view().classic_stats.unwrap();
+        assert_eq!(stats.comparison.white.restored, 0);
+        assert_eq!(stats.pressure.samples, 4);
         assert!(
-            game.view()
-                .classic_stats
-                .unwrap()
+            stats
                 .pieces
                 .iter()
                 .find(|piece| piece.start_square == "e3")
@@ -2019,6 +2045,9 @@ mod balanced_card_tests {
         let mut game = custom("7k/5Q2/6K1/8/8/8/8/8 w - - 0 1", Rank::J);
         game.play("f7g7", false).unwrap();
         assert!(game.state.position.is_checkmate());
+        let stats = game.view().classic_stats.unwrap();
+        assert_eq!(stats.comparison.white.checks, 1);
+        assert_eq!(stats.comparison.white.cards[0].points, 1);
         assert!(
             !game
                 .view()
@@ -2030,6 +2059,10 @@ mod balanced_card_tests {
         );
         draw(&mut game, Rank::Two);
         assert!(game.view().outcome.is_some());
+        let stats = game.view().classic_stats.unwrap();
+        assert_eq!(stats.comparison.white.cards[0].points, 11);
+        assert!(stats.comparison.black.cards.is_empty());
+        assert_eq!(stats.pressure.samples, 1);
         assert!(
             game.view()
                 .classic_stats
@@ -2050,6 +2083,47 @@ mod balanced_card_tests {
                 .iter()
                 .any(|piece| piece.checkmate)
         );
+    }
+
+    #[test]
+    fn comparison_counts_card_series_once_and_ignores_rejected_card() {
+        let mut game = Game::default();
+        draw(&mut game, Rank::Four);
+        assert!(
+            game.view()
+                .classic_stats
+                .unwrap()
+                .comparison
+                .white
+                .cards
+                .is_empty()
+        );
+        for uci in ["g1f3", "b1c3", "e2e4", "d2d4"] {
+            game.play(uci, false).unwrap();
+        }
+        let stats = game.view().classic_stats.unwrap();
+        assert_eq!(stats.comparison.white.cards[0].plays, 1);
+        assert_eq!(stats.pressure.samples, 4);
+        game.undo();
+        assert_eq!(game.view().classic_stats.unwrap().pressure.samples, 3);
+        game.redo();
+        draw(&mut game, Rank::J);
+        let cards = &mut game.state.black_deck.as_mut().unwrap().draw;
+        let index = cards.iter().position(|card| card.rank == Rank::Q).unwrap();
+        let last = cards.len() - 1;
+        cards.swap(index, last);
+        game.redraw_card().unwrap();
+        game.play("e7e5", false).unwrap();
+        let stats = game.view().classic_stats.unwrap();
+        assert_eq!(stats.comparison.black.cards.len(), 1);
+        assert_eq!(stats.comparison.black.cards[0].rank, Rank::Q);
+        assert_eq!(stats.comparison.black.cards[0].plays, 1);
+        draw(&mut game, Rank::Four);
+        game.play("f3g5", false).unwrap();
+        let stats = game.view().classic_stats.unwrap();
+        assert_eq!(stats.comparison.white.cards.len(), 1);
+        assert_eq!(stats.comparison.white.cards[0].plays, 2);
+        assert_eq!(stats.pressure.samples, 6);
     }
 
     #[test]
@@ -2402,6 +2476,9 @@ mod seven_hands_tests {
     #[test]
     fn refills_after_seven_cards_and_recycles_each_deck_independently() {
         let mut game = Game::new(GameMode::SevenHands);
+        let initial_cards = game.state.hands.white.cards[..2].to_vec();
+        game.exchange_hand(&initial_cards).unwrap();
+        assert!(!game.view().player_hands.unwrap().white.can_exchange);
         for turn in 0..28 {
             let color = game.state.position.turn();
             let card = game.state.hands.get(color).cards[0];
@@ -2432,6 +2509,7 @@ mod seven_hands_tests {
             }
             if turn == 12 {
                 assert_eq!(game.state.hands.white.cards.len(), 7);
+                assert!(game.view().player_hands.unwrap().white.can_exchange);
                 assert_eq!(game.state.hands.black.cards.len(), 1);
                 assert_eq!(game.state.deck.draw.len(), 0);
             }
@@ -2444,7 +2522,33 @@ mod seven_hands_tests {
         assert_eq!(game.view().discard_count, 0);
         assert_eq!(game.view().deck_remaining, 14);
         assert_eq!(game.view().player_hands.unwrap().black.count, 7);
-        assert!(game.view().classic_stats.is_some());
+        let stats = game.view().classic_stats.unwrap();
+        assert_eq!(stats.pressure.samples, 28);
+        assert_eq!(
+            stats
+                .comparison
+                .white
+                .cards
+                .iter()
+                .map(|card| card.plays)
+                .sum::<usize>(),
+            14
+        );
+        assert_eq!(
+            stats
+                .comparison
+                .black
+                .cards
+                .iter()
+                .map(|card| card.plays)
+                .sum::<usize>(),
+            14
+        );
+        let new_cards = game.state.hands.white.cards[..2].to_vec();
+        game.exchange_hand(&new_cards).unwrap();
+        let hands = game.view().player_hands.unwrap();
+        assert!(!hands.white.can_exchange);
+        assert!(hands.black.can_exchange);
         game.reset();
         assert_eq!(game.view().mode, GameMode::SevenHands);
         assert_eq!(game.view().shuffle_count, 0);

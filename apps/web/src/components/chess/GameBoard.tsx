@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Activity, ArrowLeft, BarChart3 } from 'lucide-react';
 import { NavLink } from '@/components/ui/NavLink';
@@ -32,6 +32,8 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
   const [tacticalHint, setTacticalHint] = useState<{ fen: string; uci: string } | null>(null);
   const [resignOpen, setResignOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
+  const boardSection = useRef<HTMLElement>(null);
+  const [graphStep, setGraphStep] = useState<number | null>(null);
   const [mobileTab, setMobileTab] = useState<GameBoardTab | null>(initialRoom?.waiting ? 'game' : null);
   const preview = openingBook.preview;
   const cardMode = board.position.mode !== 'classic';
@@ -59,6 +61,9 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
     && !board.position.outcome && !room?.finished && (!roomId || (!!room?.your_color && !room.waiting));
   const resignColor = room?.your_color ?? (whiteTurn ? 'white' : 'black');
   useEffect(() => { if (!canResign) setResignOpen(false); }, [canResign]);
+  useEffect(() => {
+    if (!board.pending && graphStep !== null && graphStep !== board.position.history_index) setGraphStep(null);
+  }, [board.pending, graphStep, board.position.history_index]);
   const tactics = board.position.tactical_moves;
   const showTactics = openingBook.preferBlack && board.connected && !preview && !gameFinished;
   const activeTactic = showTactics && tacticalHint?.fen === board.fen
@@ -72,14 +77,24 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
     ? room.your_color === (whiteTurn ? 'white' : 'black') ? 'Ваш ход' : 'Ход соперника'
     : null;
   const selectedAction = board.position.history.find(entry => entry.index === board.position.history_index);
+  const graphNavigationDisabled = !board.connected || board.pending || !!preview;
+  function openGraphStep(index: number) {
+    if (graphNavigationDisabled || !board.seek(index)) return;
+    setGraphStep(index);
+    if (selectHand && index === board.position.history_index) setHiddenHandKey(handKey);
+    setStatsOpen(false);
+    setMobileTab('history');
+    requestAnimationFrame(() => boardSection.current?.scrollIntoView({ block: 'start' }));
+  }
+  const graphNavigation = { history: board.position.history, onOpenStep: openGraphStep, stepDisabled: graphNavigationDisabled };
   const highlightedSquares = preview
     ? preview.previousMove ? [preview.previousMove.slice(0, 2), preview.previousMove.slice(2, 4)] : []
-    : board.reviewing ? [selectedAction?.from, selectedAction?.to].filter((square): square is string => !!square) : [];
+    : board.reviewing || graphStep === board.position.history_index ? [selectedAction?.from, selectedAction?.to].filter((square): square is string => !!square) : [];
   return <main className="game-board-page pb-4 lg:py-12">
     <div className="mx-auto mb-3 hidden max-w-[960px] lg:block"><NavLink href={roomId ? '/friends' : '/training'} className="inline-flex items-center gap-2 text-sm opacity-65 hover:opacity-100"><ArrowLeft size={16} />{roomId ? 'Мои игры' : 'Режимы тренировки'}</NavLink>{!roomId && <h1 className="mt-4 text-3xl font-semibold">{GAME_MODES[mode].label}</h1>}</div>
     {room && <div className="hidden lg:block"><RoomBanner room={room} connected={board.connected} onReconnect={board.reconnect} /></div>}
     <div className="game-board-layout mx-auto grid max-w-[960px] items-start gap-2 lg:gap-6 lg:grid-cols-[minmax(0,600px)_320px]">
-      <section aria-label="Шахматная доска" className="mx-auto w-full max-w-[600px] min-w-0">
+      <section ref={boardSection} aria-label="Шахматная доска" className="mx-auto w-full max-w-[600px] min-w-0">
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 lg:mb-4 lg:gap-2">
           <NavLink href={roomId ? '/friends' : '/training'} aria-label={roomId ? 'Мои игры' : 'Режимы тренировки'} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg pr-1 text-sm font-semibold text-primary focus-visible:outline-2 focus-visible:outline-primary lg:hidden"><ArrowLeft size={20} />{modeLabel}</NavLink>
           <span className="hidden text-sm lg:block">{roomId ? GAME_MODES[board.position.mode].label : 'Тренировка'}</span>
@@ -122,7 +137,7 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
         </div>}
         {stats && !gameFinished && !preview && !board.reviewing && <details className="mt-3 hidden rounded-xl border border-border bg-white/40 p-3 sm:p-4 lg:block">
           <summary className="cursor-pointer text-sm font-medium text-primary"><Activity size={17} className="mr-1.5 inline align-text-bottom" /> График партии</summary>
-          <div className="mt-3"><MaterialGraph points={stats.material} cardMode={cardMode} /></div>
+          <div className="mt-3"><MaterialGraph points={stats.material} cardMode={cardMode} {...graphNavigation} /></div>
         </details>}
         {cardMode && <RestorePieces options={board.position.restore_options} selectedRole={restoreRole}
           disabled={!board.connected || locked} onSelect={board.selectRestoreRole} />}
@@ -158,7 +173,7 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
           {stats && <>
             <section className="rounded-xl border border-border bg-white/55 p-3 lg:hidden">
               <Button className="mb-3 h-11 w-full" onClick={() => setStatsOpen(true)}><BarChart3 size={18} /> Полная статистика</Button>
-              <MaterialGraph points={stats.material} cardMode={cardMode} />
+              <MaterialGraph points={stats.material} cardMode={cardMode} {...graphNavigation} />
             </section>
             {!gameFinished && <Button variant="outline" className="mb-3 hidden w-full lg:flex" onClick={() => setStatsOpen(true)}><BarChart3 size={18} /> Статистика матча</Button>}
             {gameFinished && board.position.outcome && <section className="mb-4 hidden rounded-xl border border-[#8da694] bg-[#e7eee2] p-4 lg:block">
@@ -186,7 +201,7 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
         {!stats && board.position.outcome && <p role="status" className="mb-3 hidden rounded-xl border border-border bg-muted p-4 font-medium lg:order-2 lg:block">{board.position.outcome}</p>}
       </div>
     </div>
-    {statsOpen && stats && <MatchStatistics stats={stats} cardMode={cardMode} outcome={board.position.outcome} onClose={() => setStatsOpen(false)} />}
+    {statsOpen && stats && <MatchStatistics stats={stats} cardMode={cardMode} outcome={board.position.outcome} {...graphNavigation} onClose={() => setStatsOpen(false)} />}
     {board.promotionMoves.length > 0 && <PromotionDialog moves={board.promotionMoves} whiteTurn={whiteTurn} onSelect={board.promote} onCancel={board.cancelPromotion} />}
     {board.confirmation && <CheckMoveDialog forfeitedMoves={board.confirmation.forfeited_moves} reason={board.confirmation.reason} onConfirm={board.confirmMove} onCancel={board.cancelMove} />}
     {resignOpen && canResign && <ResignDialog color={resignColor} onCancel={() => setResignOpen(false)} onConfirm={() => { board.resign(); setResignOpen(false); }} />}

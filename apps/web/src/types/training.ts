@@ -38,6 +38,7 @@ export type PieceStats = {
   initial_piece: string;
   piece: string;
   square: string | null;
+  moves: number;
   kills: number;
   streak: number;
   deaths: number;
@@ -55,10 +56,23 @@ export type CaptureEvent = {
   first_blood: boolean;
 };
 
+export type CardPerformance = { rank: CardRank; plays: number; points: number };
+export type SideStats = { checks: number; captures: number; restored: number; cards: CardPerformance[] };
+export type PlayerComparison = Record<PlayerColor, SideStats>;
+export type SectorPressure = Record<PlayerColor, number>;
+export type BoardPressure = {
+  samples: number;
+  queenside: SectorPressure;
+  center: SectorPressure;
+  kingside: SectorPressure;
+};
+
 export type ClassicStats = {
   pieces: PieceStats[];
   material: { index: number; balance: number }[];
   last_capture: CaptureEvent | null;
+  comparison: PlayerComparison;
+  pressure: BoardPressure;
 };
 
 export type TrainingPosition = {

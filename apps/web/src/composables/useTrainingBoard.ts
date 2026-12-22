@@ -153,7 +153,9 @@ export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
   }
 
   function seek(index: number) {
-    if (send({ type: 'seek', index })) setReviewing(index !== position.history_length);
+    if (!send({ type: 'seek', index })) return false;
+    setReviewing(index !== position.history_length);
+    return true;
   }
   function returnToLatest() {
     if (send({ type: 'seek', index: position.history_length })) setReviewing(false);

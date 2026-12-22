@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Crown, Footprints, Trophy, X } from 'lucide-react';
+import { Activity, ArrowUpRight, Crown, Footprints, Trophy, X } from 'lucide-react';
 import { defaultPieces } from 'react-chessboard';
+import { MatchComparison, PressureComparison } from '@/components/chess/MatchComparison';
 import { Button } from '@/components/ui/button';
 import { PIECE_NAMES } from '@/constants/cards';
-import type { ClassicStats, PieceStats } from '@/types/training';
+import type { ClassicStats, HistoryEntry, PieceStats } from '@/types/training';
 
 const pieceName = (code: string) => PIECE_NAMES[code[1].toLowerCase()] ?? 'Король';
 const sideName = (piece: PieceStats) => piece.initial_piece[0] === 'w' ? 'Белые' : 'Чёрные';
@@ -15,12 +16,19 @@ function PieceIcon({ code }: { code: string }) {
   </span>;
 }
 
-export function MaterialGraph({ points, cardMode = false }: { points: ClassicStats['material']; cardMode?: boolean }) {
+interface GraphNavigation {
+  history?: HistoryEntry[];
+  onOpenStep?: (index: number) => void;
+  stepDisabled?: boolean;
+}
+
+export function MaterialGraph({ points, cardMode = false, history, onOpenStep, stepDisabled }: { points: ClassicStats['material']; cardMode?: boolean } & GraphNavigation) {
   const [selected, setSelected] = useState<number | null>(null);
   const last = points.length - 1;
   if (last < 0) return null;
   const active = Math.min(selected ?? last, last);
   const point = points[active];
+  const action = history?.find(entry => entry.index === point.index);
   const limit = Math.max(2, ...points.map(point => Math.abs(point.balance)));
   const width = 560, height = 172, left = 32, right = 544, mid = 86, amplitude = 65;
   const x = (index: number) => left + (right - left) * index / Math.max(1, last);
@@ -35,7 +43,14 @@ export function MaterialGraph({ points, cardMode = false }: { points: ClassicSta
       <span className="font-medium text-primary">Баланс материала</span>
       <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold tabular-nums">{stepLabel} · {balanceText}</span>
     </div>
-    <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label={`Баланс материала от начала до конца. ${balanceText}.`}>
+    <svg viewBox={`0 0 ${width} ${height}`} className={`w-full ${last > 0 ? 'cursor-crosshair' : ''}`} role="img" aria-label={`Баланс материала от начала до конца. ${stepLabel}. ${balanceText}.`}
+      onClick={event => {
+        if (last === 0) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        const graphX = (event.clientX - rect.left) / rect.width * width;
+        const index = Math.round((graphX - left) / (right - left) * last);
+        setSelected(Math.max(0, Math.min(last, index)));
+      }}>
       <rect x={left} y="12" width={right - left} height={mid - 12} rx="5" fill="#dce8df" opacity=".55" />
       <rect x={left} y={mid} width={right - left} height={height - mid - 12} rx="5" fill="#e2dce6" opacity=".55" />
       {[-limit, 0, limit].map(balance => <g key={balance}>
@@ -50,7 +65,14 @@ export function MaterialGraph({ points, cardMode = false }: { points: ClassicSta
     <div className="flex items-center justify-between text-xs opacity-70"><span>Начало</span><span>{endLabel}</span></div>
     <input type="range" aria-label={cardMode ? 'Действие на графике' : 'Ход на графике'} aria-valuetext={`${stepLabel}, ${balanceText}`} min={0} max={Math.max(1, last)} value={active}
       disabled={last === 0} onChange={event => setSelected(Number(event.target.value))} className="mt-2 block w-full cursor-pointer accent-primary disabled:cursor-default" />
-    <p className="mt-1 text-xs opacity-65">Выше нуля лидируют белые, ниже — чёрные. Пешка — 1, конь и слон — 3, ладья — 5, ферзь — 9.</p>
+    {onOpenStep && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background p-2.5">
+      <div className="min-w-0 flex-1" aria-live="polite">
+        <p className="text-[11px] font-medium opacity-65">Выбранная позиция · {stepLabel}</p>
+        <p className="mt-0.5 text-sm font-medium leading-snug">{action ? `${action.player === 'white' ? 'Белые' : 'Чёрные'} · ${action.label}` : point.index === 0 ? 'Начальная позиция' : stepLabel}</p>
+      </div>
+      <Button variant="outline" size="sm" className="h-11 shrink-0 gap-1.5 sm:h-8" disabled={stepDisabled} onClick={() => onOpenStep(point.index)}>{point.index === 0 ? 'К началу' : 'Открыть ход'} <ArrowUpRight size={15} /></Button>
+    </div>}
+    <p className="mt-2 text-xs opacity-65">Выше нуля лидируют белые, ниже — чёрные. Пешка — 1, конь и слон — 3, ладья — 5, ферзь — 9.</p>
   </div>;
 }
 
@@ -62,13 +84,14 @@ function PieceTable({ pieces, color }: { pieces: PieceStats[]; color: 'w' | 'b' 
       <span className="text-xs opacity-70">Взято {side.reduce((sum, p) => sum + p.kills, 0)}</span>
     </div>
     <table className="w-full text-sm">
-      <thead><tr className="border-b border-border text-left text-xs opacity-65"><th className="px-3 py-2 font-medium">Фигура</th><th className="px-1 text-center font-medium" title="Взято / потеряна">K/D</th><th className="px-3 text-right font-medium">Клетки</th></tr></thead>
+      <thead><tr className="border-b border-border text-left text-xs opacity-65"><th className="px-3 py-2 font-medium">Фигура</th><th className="px-1 text-center font-medium">Ходы</th><th className="px-1 text-center font-medium" title="Взято / потеряна">K/D</th><th className="px-3 text-right font-medium">Клетки</th></tr></thead>
       <tbody>{side.map(piece => <tr key={piece.start_square} className="border-b border-border/70 last:border-0">
         <td className="px-3 py-1.5"><div className="flex items-center gap-2">
           <span className={piece.square === null ? 'opacity-55' : ''}><PieceIcon code={piece.piece} /></span>
           <div className="min-w-0"><div className="text-xs font-medium sm:text-sm">{pieceName(piece.piece)} <span className="font-mono text-xs opacity-65">{piece.start_square}</span>{piece.checkmate && <span title="Поставила мат" className="ml-1 text-[#a8721b]">★</span>}</div>
             <div className="text-[10px] opacity-60">{piece.square === null ? 'Потеряна' : `На ${piece.square}`}{piece.square !== null && piece.deaths > 0 && ' · Восстановлена'}{piece.piece !== piece.initial_piece && ' · Превращение'}</div></div>
         </div></td>
+        <td className="px-1 text-center font-mono text-xs tabular-nums sm:text-sm">{piece.moves ?? 0}</td>
         <td className="whitespace-nowrap px-1 text-center font-mono text-xs tabular-nums sm:text-sm"><span className="font-semibold text-primary">{piece.kills}</span><span className="opacity-45"> / </span><span className={piece.deaths ? 'text-[#a32626]' : 'opacity-55'}>{piece.deaths}</span></td>
         <td className="px-3 text-right font-mono text-xs tabular-nums opacity-75">{piece.initial_piece.endsWith('P') ? piece.pawn_distance : '—'}</td>
       </tr>)}</tbody>
@@ -76,7 +99,7 @@ function PieceTable({ pieces, color }: { pieces: PieceStats[]; color: 'w' | 'b' 
   </section>;
 }
 
-export function MatchStatistics({ stats, outcome, onClose, cardMode = false }: { stats: ClassicStats; outcome: string | null; onClose: () => void; cardMode?: boolean }) {
+export function MatchStatistics({ stats, outcome, onClose, cardMode = false, history, onOpenStep, stepDisabled }: { stats: ClassicStats; outcome: string | null; onClose: () => void; cardMode?: boolean } & GraphNavigation) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
@@ -100,6 +123,8 @@ export function MatchStatistics({ stats, outcome, onClose, cardMode = false }: {
       <Button variant="outline" size="sm" aria-label="Закрыть статистику" onClick={onClose} autoFocus><X size={18} /></Button>
     </header>
     <div className="space-y-5 p-4 sm:p-6">
+      {stats.comparison && <MatchComparison comparison={stats.comparison} pieces={stats.pieces} cardMode={cardMode} />}
+      {stats.pressure && <PressureComparison pressure={stats.pressure} />}
       <div className="grid gap-3 sm:grid-cols-2">
         <section className="rounded-xl border border-[#d9c99f] bg-[#f4ead1] p-4">
           <h3 className="flex items-center gap-2 text-sm font-semibold text-[#805a22]"><Crown size={18} /> MVP партии</h3>
@@ -118,9 +143,9 @@ export function MatchStatistics({ stats, outcome, onClose, cardMode = false }: {
       </div>
       <section className="rounded-xl border border-border bg-white/60 p-4">
         <h3 className="mb-3 flex items-center gap-2 font-semibold"><Activity size={18} className="text-primary" /> Ход партии</h3>
-        <MaterialGraph points={stats.material} cardMode={cardMode} />
+        <MaterialGraph points={stats.material} cardMode={cardMode} history={history} onOpenStep={onOpenStep} stepDisabled={stepDisabled} />
       </section>
-      <section><h3 className="font-semibold">Статистика всех фигур</h3><p className="mb-3 mt-1 text-xs opacity-70">K/D — взято фигур / потери. Клетки — {cardMode ? 'суммарный путь пешки по вертикали за все жизни. Восстановление сохраняет K/D и начинает новую серию взятий.' : 'путь пешки по вертикали до превращения.'}</p>
+      <section><h3 className="font-semibold">Статистика всех фигур</h3><p className="mb-3 mt-1 text-xs opacity-70">Ходы учитываются для каждой фигуры. Рокировка считается ходом короля, восстановления учитываются отдельно. K/D — взято фигур / потери. Клетки — {cardMode ? 'суммарный путь пешки по вертикали за все жизни. Восстановление сохраняет K/D и начинает новую серию взятий.' : 'путь пешки по вертикали до превращения.'}</p>
         <div className="grid gap-3 sm:grid-cols-2"><PieceTable pieces={stats.pieces} color="w" /><PieceTable pieces={stats.pieces} color="b" /></div>
       </section>
       <Button className="w-full" variant="outline" onClick={onClose}>Вернуться к доске</Button>
