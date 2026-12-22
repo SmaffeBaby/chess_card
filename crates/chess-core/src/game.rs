@@ -23,8 +23,6 @@ struct State {
     #[serde(default)]
     handover_fen: Option<String>,
     #[serde(default)]
-    redraws_used: PlayerRedraws,
-    #[serde(default)]
     hands: PlayerHands,
     active: Option<Card>,
     remaining: u8,
@@ -45,7 +43,6 @@ impl Default for State {
             black_deck: Some(Deck::with_suits(&[Suit::Clubs, Suit::Spades])),
             moved_squares: Vec::new(),
             handover_fen: None,
-            redraws_used: PlayerRedraws::default(),
             hands: PlayerHands::default(),
             active: None,
             remaining: 0,
@@ -79,13 +76,13 @@ impl State {
         self.black_deck.is_some()
     }
 
-    fn can_redraw(&self) -> bool {
+    fn can_redraw(&self, redraws_used: PlayerRedraws) -> bool {
         self.new_card_rules()
             && self.outcome.is_none()
             && self
                 .active
                 .is_some_and(|card| self.remaining == card.rank.moves())
-            && !self.redraws_used.used(self.position.turn())
+            && !redraws_used.used(self.position.turn())
     }
 }
 
@@ -485,6 +482,29 @@ impl Game {
         self.state.moved_squares.clear();
         self.state.handover_fen = None;
     }
+    fn redraws_used(&self) -> PlayerRedraws {
+        let mut used = PlayerRedraws::default();
+        // A redraw spends the allowance of the deck that supplied the rejected card.
+        // Looking at the committed history also handles saved games and undo/redo.
+        for (before, after) in self
+            .past
+            .iter()
+            .zip(self.past.iter().skip(1).chain(std::iter::once(&self.state)))
+        {
+            if after
+                .event
+                .as_ref()
+                .is_some_and(|action| action.kind == "redraw")
+            {
+                let color = before.position.turn();
+                if before.deck_for(color).shuffles == self.state.deck_for(color).shuffles {
+                    used.mark_used(color);
+                }
+            }
+        }
+        used
+    }
+
     pub fn view(&self) -> GameView {
         let s = &self.state;
         let can_move =
@@ -503,6 +523,8 @@ impl Game {
             Vec::new()
         };
         let black_deck = s.black_deck.as_ref();
+        let redraws_used =
+            (self.mode == GameMode::Cards && s.new_card_rules()).then(|| self.redraws_used());
         GameView {
             mode: self.mode,
             classic_stats: Some({
@@ -567,9 +589,8 @@ impl Game {
                 white: HandView::from(&s.hands.white),
                 black: HandView::from(&s.hands.black),
             }),
-            can_redraw: self.mode == GameMode::Cards && s.can_redraw(),
-            redraws_used: (self.mode == GameMode::Cards && s.new_card_rules())
-                .then_some(s.redraws_used),
+            can_redraw: redraws_used.is_some_and(|used| s.can_redraw(used)),
+            redraws_used,
             moved_squares: s.moved_squares.clone(),
             can_draw: self.mode == GameMode::Cards && s.active.is_none() && s.outcome.is_none(),
             in_check: s.position.is_check(),
@@ -661,9 +682,9 @@ impl Game {
     }
 
     pub fn redraw_card(&mut self) -> Result<(), String> {
-        if self.mode != GameMode::Cards || !self.state.can_redraw() {
+        if self.mode != GameMode::Cards || !self.state.can_redraw(self.redraws_used()) {
             return Err(
-                "Перевытягивание доступно один раз за партию до первого действия по карте".into(),
+                "Замена доступна один раз за цикл колоды до первого действия по карте".into(),
             );
         }
         self.checkpoint();
@@ -671,7 +692,6 @@ impl Game {
         // Draw before discarding the active card so a reshuffle cannot return it.
         let replacement = self.take_card(color);
         self.finish_card();
-        self.state.redraws_used.mark_used(color);
         self.activate_card(color, replacement, "redraw", "Карта перевытянута");
         Ok(())
     }
@@ -2228,7 +2248,7 @@ mod balanced_card_tests {
         assert_eq!(game.state.deck.draw.len(), 12);
         assert_eq!(game.state.discarded[0].player, "white");
         assert_eq!(game.view().history.last().unwrap().action.kind, "redraw");
-        assert!(game.state.redraws_used.white && !game.state.redraws_used.black);
+        assert!(game.redraws_used().white && !game.redraws_used().black);
         assert!(!game.view().can_redraw);
         assert!(game.redraw_card().is_err());
         game.undo();
@@ -2244,7 +2264,7 @@ mod balanced_card_tests {
         let black_original = game.state.active.unwrap();
         assert!(game.view().can_redraw);
         game.redraw_card().unwrap();
-        assert!(game.state.redraws_used.black);
+        assert!(game.redraws_used().black);
         assert_eq!(
             game.state.deck_for(Color::Black).discard,
             vec![black_original]
@@ -2252,7 +2272,7 @@ mod balanced_card_tests {
         assert_eq!(game.state.deck.discard.len(), 2);
         assert!(game.redraw_card().is_err());
         game.reset();
-        assert!(!game.state.redraws_used.white && !game.state.redraws_used.black);
+        assert!(!game.redraws_used().white && !game.redraws_used().black);
         assert!(Game::new(GameMode::Classic).redraw_card().is_err());
     }
 
@@ -2276,6 +2296,89 @@ mod balanced_card_tests {
         assert_eq!(game.state.deck.draw.len(), 12);
         assert_eq!(game.state.deck.shuffles, 1);
         assert_eq!(game.state.deck_for(Color::Black).draw.len(), 14);
+        assert!(game.view().can_redraw);
+        assert!(!game.redraws_used().white);
+        game.redraw_card().unwrap();
+        assert!(game.redraws_used().white);
+        assert!(game.redraw_card().is_err());
+        game.undo();
+        assert!(game.view().can_redraw);
+        game.redo();
+        assert!(!game.view().can_redraw);
+    }
+
+    fn finish_with_knight(game: &mut Game, round: usize) {
+        let uci = match (game.state.position.turn(), round % 2) {
+            (Color::White, 0) => "g1f3",
+            (Color::White, _) => "f3g1",
+            (Color::Black, 0) => "g8f6",
+            (Color::Black, _) => "f6g8",
+        };
+        game.play(uci, false).unwrap();
+        if game.view().can_end_series {
+            game.end_series().unwrap();
+        }
+    }
+
+    #[test]
+    fn each_players_redraw_resets_only_when_their_deck_is_shuffled() {
+        let mut game = Game::default();
+        for round in 0..13 {
+            for color in [Color::White, Color::Black] {
+                game.draw_card().unwrap();
+                if round == 0 {
+                    assert!(game.view().can_redraw);
+                    game.redraw_card().unwrap();
+                }
+                assert!(game.redraws_used().used(color));
+                assert!(!game.view().can_redraw);
+                finish_with_knight(&mut game, round);
+            }
+        }
+        assert!(game.state.deck.draw.is_empty());
+        assert!(game.state.deck_for(Color::Black).draw.is_empty());
+        game.draw_card().unwrap();
+        assert_eq!(game.state.deck.shuffles, 1);
+        assert!(game.view().can_redraw);
+        assert!(!game.redraws_used().white && game.redraws_used().black);
+        game.undo();
+        assert!(game.redraws_used().white && game.redraws_used().black);
+        game.redo();
+        assert!(game.view().can_redraw);
+
+        // Older saved games still contain the former match-wide flags. The current
+        // cycle is reconstructed from history rather than those obsolete flags.
+        let mut saved = serde_json::to_value(&game).unwrap();
+        saved["state"]["redraws_used"] = serde_json::json!({"white": true, "black": true});
+        let mut game: Game = serde_json::from_value(saved).unwrap();
+        assert!(game.view().can_redraw);
+        game.redraw_card().unwrap();
+        assert!(game.redraws_used().white && game.redraws_used().black);
+        finish_with_knight(&mut game, 13);
+        game.draw_card().unwrap();
+        assert_eq!(game.state.deck_for(Color::Black).shuffles, 1);
+        assert!(game.view().can_redraw);
+        assert!(game.redraws_used().white && !game.redraws_used().black);
+    }
+
+    #[test]
+    fn unused_redraws_never_accumulate_across_shuffles() {
+        let mut game = Game::default();
+        for round in 0..28 {
+            for _ in [Color::White, Color::Black] {
+                game.draw_card().unwrap();
+                assert!(game.view().can_redraw);
+                finish_with_knight(&mut game, round);
+            }
+        }
+        assert_eq!(game.state.deck.shuffles, 1);
+        game.draw_card().unwrap();
+        assert_eq!(game.state.deck.shuffles, 2);
+        assert!(game.view().can_redraw);
+        game.redraw_card().unwrap();
+        assert!(game.redraws_used().white);
+        assert!(!game.view().can_redraw);
+        assert!(game.redraw_card().is_err());
     }
 
     #[test]
