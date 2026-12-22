@@ -1,6 +1,7 @@
 mod api;
 mod auth;
 mod matchmaking;
+mod profile;
 mod registration_mail;
 mod rooms;
 mod websocket;
@@ -43,6 +44,7 @@ async fn main() {
     };
     let static_dir = std::env::var("STATIC_DIR").unwrap_or_else(|_| "apps/web/dist".into());
     registration_mail::start(state.db.clone());
+    rooms::start_expiration(state.clone());
     let app = Router::new()
         .route("/api/health", get(api::health))
         .route("/api/ready", get(api::ready))
@@ -50,7 +52,8 @@ async fn main() {
         .route("/api/openapi.json", get(api::openapi))
         .route("/api/ws", any(websocket::upgrade))
         .route("/api/rooms", get(rooms::list).post(rooms::create))
-        .route("/api/rooms/{id}", get(rooms::get))
+        .route("/api/rooms/{id}", get(rooms::get).delete(rooms::delete))
+        .route("/api/profile", get(rooms::profile))
         .route("/api/rooms/{id}/join", post(rooms::join))
         .route("/api/rooms/{id}/ws", any(rooms::upgrade))
         .route(

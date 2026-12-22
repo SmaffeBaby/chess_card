@@ -15,6 +15,8 @@ const initialPosition: TrainingPosition = {
 
 export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
   const [position, setPosition] = useState<TrainingPosition>({ ...initialPosition, mode, can_draw: mode === '28card', deck_remaining: mode === 'classic' ? 0 : mode === '7hands' ? 14 : 28 });
+  const [trainingStartedAt, setTrainingStartedAt] = useState<number | null>(null);
+  const [trainingFinishedAt, setTrainingFinishedAt] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState<CaptureEvent | null>(null);
   const lastCommand = useRef<TrainingCommand | null>(null);
   const [reviewing, setReviewing] = useState(false);
@@ -57,6 +59,14 @@ export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
       onError,
       onMessage: data => {
         if (data.type === 'position') {
+          if (!roomId) {
+            if (!previous || lastCommand.current?.type === 'reset') {
+              setTrainingStartedAt(Date.now());
+              setTrainingFinishedAt(data.outcome ? Date.now() : null);
+            } else if (!['seek', 'undo', 'redo'].includes(lastCommand.current?.type ?? '')) {
+              setTrainingFinishedAt(data.outcome ? Date.now() : null);
+            }
+          }
           const capture = data.classic_stats?.last_capture;
           const liveMove = previous && data.history_index === previous.history_index + 1
             && (roomId
@@ -163,7 +173,7 @@ export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
 
 
   return {
-    reviewing, seek, returnToLatest, announcement,
+    reviewing, seek, returnToLatest, announcement, trainingStartedAt, trainingFinishedAt,
     reconnect: () => { retries.current = 0; setReconnectId(value => value + 1); },
     position, fen: position.fen, legalMoves: position.legal_moves, castlingMoves,
     canUndo: position.can_undo, canRedo: position.can_redo,

@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import type { ColorChoice, RoomInfo } from '@/types/rooms';
 import type { GameMode, TrainingCommand } from '@/types/training';
+import type { ProfileStats } from '@/types/profile';
 import type { TrainingHandlers } from '@/api/training';
 
 async function token() {
@@ -10,7 +11,7 @@ async function token() {
   return data.session.access_token;
 }
 async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch(`/api/rooms${path}`, {
+  const response = await fetch(path, {
     method, headers: { Authorization: `Bearer ${await token()}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -18,10 +19,12 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
   if (!response.ok) throw new Error(result.message || 'Не удалось загрузить игры. Попробуйте снова.');
   return result as T;
 }
-export const listRooms = () => request<RoomInfo[]>('');
-export const createRoom = (color: ColorChoice, mode: GameMode = '28card') => request<RoomInfo>('', 'POST', { color, mode });
-export const getRoom = (id: string) => request<RoomInfo>(`/${id}`);
-export const joinRoom = (id: string) => request<RoomInfo>(`/${id}/join`, 'POST');
+export const listRooms = () => request<RoomInfo[]>('/api/rooms');
+export const createRoom = (color: ColorChoice, mode: GameMode = '28card') => request<RoomInfo>('/api/rooms', 'POST', { color, mode });
+export const getRoom = (id: string) => request<RoomInfo>(`/api/rooms/${id}`);
+export const deleteWaitingRoom = (id: string) => request<void>(`/api/rooms/${id}`, 'DELETE');
+export const getProfileStats = () => request<ProfileStats>('/api/profile');
+export const joinRoom = (id: string) => request<RoomInfo>(`/api/rooms/${id}/join`, 'POST');
 
 export function roomIdFromInput(value: string) {
   let input = value.trim();

@@ -9,6 +9,10 @@ export type RoomInfo = {
   waiting: boolean;
   finished: boolean;
   updated_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  expires_at: string | null;
+  timing_estimated: boolean;
   revision: number;
 };
 export type RoomState = RoomInfo & { can_act: boolean; reviewing: boolean; can_request_takeback: boolean; takeback_requested_by: PlayerColor | null };

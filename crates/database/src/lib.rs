@@ -61,11 +61,22 @@ pub struct FriendRoom {
     pub finished: bool,
     pub takeback_requested_by: Option<String>,
     pub updated_at: String,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    pub expires_at: Option<String>,
+    pub duration_seconds: Option<i64>,
+    pub timing_estimated: bool,
 }
 const ROOM_COLUMNS: &str = "id::text, creator_id::text, white_id::text, black_id::text, \
  (select display_name from public.profiles where profiles.id=friend_games.white_id) as white_name, \
  (select display_name from public.profiles where profiles.id=friend_games.black_id) as black_name, \
- state::text, coalesce(state->>'mode', '28card') as mode, revision, finished, takeback_requested_by, to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as updated_at";
+ state::text, coalesce(state->>'mode', '28card') as mode, revision, finished, takeback_requested_by, to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as updated_at, \
+ to_char(COALESCE(started_at, CASE WHEN white_id IS NOT NULL AND black_id IS NOT NULL THEN created_at END) AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as started_at, \
+ to_char(finished_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as finished_at, \
+ to_char((CASE WHEN finished THEN NULL WHEN white_id IS NULL OR black_id IS NULL THEN created_at + interval '10 minutes' ELSE updated_at + interval '2 days' END) AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as expires_at, \
+ CASE WHEN finished_at IS NOT NULL THEN GREATEST(0, floor(extract(epoch from (finished_at - COALESCE(started_at,created_at))))::bigint) END AS duration_seconds, \
+ (started_at IS NULL AND white_id IS NOT NULL AND black_id IS NOT NULL) AS timing_estimated";
+const ROOM_EXPIRED: &str = "(NOT finished AND (( (white_id IS NULL OR black_id IS NULL) AND created_at <= clock_timestamp() - interval '10 minutes') OR (white_id IS NOT NULL AND black_id IS NOT NULL AND updated_at <= clock_timestamp() - interval '2 days')))";
 
 pub async fn create_friend_room(
     pool: &Pool,
@@ -81,14 +92,14 @@ pub async fn create_friend_room(
 }
 pub async fn get_friend_room(pool: &Pool, id: &str) -> Result<Option<FriendRoom>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "SELECT {ROOM_COLUMNS} FROM chess_private.friend_games WHERE id=$1::uuid"
+        "SELECT {ROOM_COLUMNS} FROM chess_private.friend_games WHERE id=$1::uuid AND NOT {ROOM_EXPIRED}"
     ))
     .bind(id)
     .fetch_optional(pool)
     .await
 }
 pub async fn list_friend_rooms(pool: &Pool, user: &str) -> Result<Vec<FriendRoom>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {ROOM_COLUMNS} FROM chess_private.friend_games WHERE (white_id=$1::uuid OR black_id=$1::uuid) AND NOT finished ORDER BY updated_at DESC LIMIT 100"))
+    sqlx::query_as(&format!("SELECT {ROOM_COLUMNS} FROM chess_private.friend_games WHERE (white_id=$1::uuid OR black_id=$1::uuid) AND NOT finished AND NOT {ROOM_EXPIRED} ORDER BY updated_at DESC LIMIT 100"))
         .bind(user).fetch_all(pool).await
 }
 pub async fn lock_friend_room(
@@ -96,7 +107,7 @@ pub async fn lock_friend_room(
     id: &str,
 ) -> Result<Option<FriendRoom>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "SELECT {ROOM_COLUMNS} FROM chess_private.friend_games WHERE id=$1::uuid FOR UPDATE"
+        "SELECT {ROOM_COLUMNS} FROM chess_private.friend_games WHERE id=$1::uuid AND NOT {ROOM_EXPIRED} FOR UPDATE"
     ))
     .bind(id)
     .fetch_optional(&mut **tx)
@@ -107,7 +118,7 @@ pub async fn join_friend_room(
     id: &str,
     user: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE chess_private.friend_games SET white_id=CASE WHEN white_id IS NULL THEN $2::uuid ELSE white_id END, black_id=CASE WHEN white_id IS NOT NULL AND black_id IS NULL THEN $2::uuid ELSE black_id END,revision=revision+1,updated_at=now() WHERE id=$1::uuid")
+    sqlx::query("UPDATE chess_private.friend_games SET white_id=CASE WHEN white_id IS NULL THEN $2::uuid ELSE white_id END, black_id=CASE WHEN white_id IS NOT NULL AND black_id IS NULL THEN $2::uuid ELSE black_id END,started_at=COALESCE(started_at,now()),revision=revision+1,updated_at=now() WHERE id=$1::uuid")
         .bind(id).bind(user).execute(&mut **tx).await?;
     Ok(())
 }
@@ -117,7 +128,7 @@ pub async fn save_friend_room(
     state: &str,
     finished: bool,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE chess_private.friend_games SET state=$2::jsonb,finished=$3,takeback_requested_by=NULL,revision=revision+1,updated_at=now() WHERE id=$1::uuid")
+    sqlx::query("UPDATE chess_private.friend_games SET state=$2::jsonb,finished=$3,finished_at=CASE WHEN $3 THEN COALESCE(finished_at,now()) ELSE NULL END,takeback_requested_by=NULL,revision=revision+1,updated_at=now() WHERE id=$1::uuid")
         .bind(id).bind(state).bind(finished).execute(&mut **tx).await?;
     Ok(())
 }
@@ -127,7 +138,29 @@ pub async fn set_takeback_request(
     id: &str,
     requester: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE chess_private.friend_games SET takeback_requested_by=$2,revision=revision+1 WHERE id=$1::uuid")
+    sqlx::query("UPDATE chess_private.friend_games SET takeback_requested_by=$2,revision=revision+1,updated_at=now() WHERE id=$1::uuid")
         .bind(id).bind(requester).execute(&mut **tx).await?;
     Ok(())
+}
+
+pub async fn delete_waiting_room(pool: &Pool, id: &str, user: &str) -> Result<bool, sqlx::Error> {
+    let deleted = sqlx::query("DELETE FROM chess_private.friend_games WHERE id=$1::uuid AND creator_id=$2::uuid AND NOT finished AND (white_id IS NULL OR black_id IS NULL)")
+        .bind(id).bind(user).execute(pool).await?;
+    Ok(deleted.rows_affected() != 0)
+}
+
+pub async fn expire_friend_rooms(pool: &Pool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "DELETE FROM chess_private.friend_games WHERE {ROOM_EXPIRED} RETURNING id::text"
+    ))
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn finished_friend_rooms(
+    pool: &Pool,
+    user: &str,
+) -> Result<Vec<FriendRoom>, sqlx::Error> {
+    sqlx::query_as(&format!("SELECT {ROOM_COLUMNS} FROM chess_private.friend_games WHERE finished AND (white_id=$1::uuid OR black_id=$1::uuid) AND white_id IS NOT NULL AND black_id IS NOT NULL ORDER BY finished_at DESC NULLS LAST, id"))
+        .bind(user).fetch_all(pool).await
 }

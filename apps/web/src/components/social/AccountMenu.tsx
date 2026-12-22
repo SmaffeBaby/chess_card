@@ -5,12 +5,12 @@ import type { Profile } from '@/api/social';
 import { refreshFriendships, useFriendships } from '@/composables/useFriendships';
 import { Button } from '@/components/ui/button';
 import { Avatar } from './Avatar';
-import { ProfileDialog } from './ProfileDialog';
+import { NavLink } from '@/components/ui/NavLink';
 import { SocialDialog } from './SocialDialog';
 
 export function AccountMenu({ id, name, signOut }: { id: string; name: string; signOut: () => void }) {
   const [profile, setProfile] = useState<Profile>({ id, display_name: name, avatar_path: null });
-  const [dialog, setDialog] = useState<'profile' | 'notifications' | null>(null);
+  const [dialog, setDialog] = useState<'notifications' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -22,6 +22,12 @@ export function AccountMenu({ id, name, signOut }: { id: string; name: string; s
     void getProfile(id).then(result => { if (active && result) setProfile(result); }).catch(() => {});
     return () => { active = false; };
   }, [id, refresh]);
+
+  useEffect(() => {
+    const update = () => setRefresh(value => value + 1);
+    window.addEventListener('profile-updated', update);
+    return () => window.removeEventListener('profile-updated', update);
+  }, []);
 
   async function respond(requestId: string, accept: boolean) {
     setBusy(true);
@@ -38,13 +44,10 @@ export function AccountMenu({ id, name, signOut }: { id: string; name: string; s
       onClick={() => { setError(''); setDialog('notifications'); refreshFriendships(); }}>
       <Bell size={16} />{requests.length > 0 && <span className="rounded-full bg-primary px-1.5 text-xs text-primary-foreground">{requests.length}</span>}
     </Button>
-    <button type="button" className="flex min-h-11 items-center gap-2 rounded-full pr-1 text-sm sm:min-h-9 sm:pr-2 focus-visible:outline-2"
-      aria-label="Открыть профиль" onClick={() => setDialog('profile')}>
+    <NavLink href="/profile" className="flex min-h-11 items-center gap-2 rounded-full pr-1 text-sm sm:min-h-9 sm:pr-2 focus-visible:outline-2" aria-label="Открыть профиль">
       <Avatar profile={profile} /><span className="max-w-20 truncate sm:max-w-32">{profile.display_name}</span>
-    </button>
+    </NavLink>
     <Button variant="outline" size="sm" onClick={signOut}>Выйти</Button>
-    {dialog === 'profile' && <ProfileDialog profile={profile} onClose={() => setDialog(null)}
-      onSaved={() => { setRefresh(value => value + 1); setDialog(null); }} />}
     {dialog === 'notifications' && <SocialDialog title="Уведомления" onClose={() => setDialog(null)}>
       {inbox.error && <p role="alert" className="text-sm text-red-800">Не удалось обновить уведомления.</p>}
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}

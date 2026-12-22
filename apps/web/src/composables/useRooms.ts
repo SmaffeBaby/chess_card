@@ -14,6 +14,10 @@ export function useRooms(userId?: string) {
     catch (error) { if (run === generation.current) setError(error instanceof Error ? error.message : 'Не удалось загрузить игры.'); }
     finally { if (run === generation.current) setLoading(false); }
   }, [userId]);
-  useEffect(() => { setRooms([]); void refresh(); return () => { generation.current++; }; }, [refresh]);
+  useEffect(() => {
+    setRooms([]); void refresh();
+    const timer = userId ? window.setInterval(() => void refresh(), 10000) : undefined;
+    return () => { generation.current++; window.clearInterval(timer); };
+  }, [refresh, userId]);
   return { rooms, loading, error, refresh };
 }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 use shakmaty::{Board, Chess, Color, Piece, Position, Role, Square, uci::UciMove};
@@ -66,6 +66,8 @@ pub struct SideStats {
     pub checks: usize,
     pub captures: usize,
     pub restored: usize,
+    pub rampages: usize,
+    pub moves_by_role: BTreeMap<char, usize>,
     pub cards: Vec<CardPerformance>,
 }
 
@@ -209,7 +211,7 @@ pub(crate) fn calculate<'a>(
             before = after;
             continue;
         };
-        let (captured_role, restored_role) = match action.kind.as_str() {
+        let (captured_role, restored_role, moved_role) = match action.kind.as_str() {
             "draw" | "redraw" => {
                 card_played = false;
                 before = after;
@@ -262,6 +264,9 @@ pub(crate) fn calculate<'a>(
                     let attacker = &mut stats.pieces[mover];
                     attacker.kills += 1;
                     attacker.streak += 1;
+                    if attacker.streak == 5 {
+                        stats.comparison.side_mut(before.turn()).rampages += 1;
+                    }
                     attacker.captured_value += value(role);
                     total_kills += 1;
                     stats.last_capture = Some(CaptureEvent {
@@ -283,7 +288,7 @@ pub(crate) fn calculate<'a>(
                 piece.checkmate = mode == GameMode::Classic && after.is_checkmate();
                 occupied.insert(target, mover);
                 last_actor = Some(mover);
-                (mv.capture(), None)
+                (mv.capture(), None, Some(mv.role()))
             }
             "restore" => {
                 let square = action.to.as_deref().unwrap().parse::<Square>().unwrap();
@@ -306,7 +311,7 @@ pub(crate) fn calculate<'a>(
                 stats.pieces[id].square = Some(square.to_string());
                 occupied.insert(square, id);
                 last_actor = Some(id);
-                (None, Some(restored.role))
+                (None, Some(restored.role), None)
             }
             _ => {
                 before = after;
@@ -319,6 +324,9 @@ pub(crate) fn calculate<'a>(
         side.checks += usize::from(checking);
         side.captures += usize::from(captured_role.is_some());
         side.restored += usize::from(restored_role.is_some());
+        if let Some(role) = moved_role {
+            *side.moves_by_role.entry(role.upper_char()).or_default() += 1;
+        }
         if let Some(card) = action.card {
             let performance = side.card_mut(card.rank);
             if !card_played {

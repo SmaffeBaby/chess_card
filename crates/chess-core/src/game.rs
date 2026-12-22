@@ -1799,6 +1799,9 @@ mod classic_tests {
         assert_eq!((promoted.piece.as_str(), promoted.pawn_distance), ("wQ", 6));
         assert_eq!(promoted.moves, 6);
         assert_eq!(stats.comparison.white.captures, 5);
+        assert_eq!(stats.comparison.white.rampages, 1);
+        assert_eq!(stats.comparison.white.moves_by_role.get(&'P'), Some(&5));
+        assert_eq!(stats.comparison.white.moves_by_role.get(&'Q'), Some(&1));
         assert_eq!(stats.comparison.black.captures, 0);
         assert_eq!(stats.pressure.samples, 11);
         assert!(stats.comparison.white.cards.is_empty());

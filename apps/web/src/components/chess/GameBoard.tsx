@@ -201,7 +201,7 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
         {!stats && board.position.outcome && <p role="status" className="mb-3 hidden rounded-xl border border-border bg-muted p-4 font-medium lg:order-2 lg:block">{board.position.outcome}</p>}
       </div>
     </div>
-    {statsOpen && stats && <MatchStatistics stats={stats} cardMode={cardMode} outcome={board.position.outcome} {...graphNavigation} onClose={() => setStatsOpen(false)} />}
+    {statsOpen && stats && <MatchStatistics stats={stats} cardMode={cardMode} outcome={board.position.outcome} startedAt={roomId ? (room?.started_at ? Date.parse(room.started_at) : null) : board.trainingStartedAt} finishedAt={roomId ? (room?.finished_at ? Date.parse(room.finished_at) : null) : board.trainingFinishedAt} timingEstimated={room?.timing_estimated} shuffleCount={board.position.shuffle_count} playerDecks={board.position.player_decks} {...graphNavigation} onClose={() => setStatsOpen(false)} />}
     {board.promotionMoves.length > 0 && <PromotionDialog moves={board.promotionMoves} whiteTurn={whiteTurn} onSelect={board.promote} onCancel={board.cancelPromotion} />}
     {board.confirmation && <CheckMoveDialog forfeitedMoves={board.confirmation.forfeited_moves} reason={board.confirmation.reason} onConfirm={board.confirmMove} onCancel={board.cancelMove} />}
     {resignOpen && canResign && <ResignDialog color={resignColor} onCancel={() => setResignOpen(false)} onConfirm={() => { board.resign(); setResignOpen(false); }} />}

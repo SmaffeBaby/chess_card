@@ -110,6 +110,10 @@ pub struct RoomInfo {
     waiting: bool,
     finished: bool,
     updated_at: String,
+    started_at: Option<String>,
+    finished_at: Option<String>,
+    expires_at: Option<String>,
+    timing_estimated: bool,
     revision: i64,
 }
 fn info(room: &FriendRoom, user: &str) -> RoomInfo {
@@ -128,6 +132,10 @@ fn info(room: &FriendRoom, user: &str) -> RoomInfo {
         waiting: room.white_id.is_none() || room.black_id.is_none(),
         finished: room.finished,
         updated_at: room.updated_at.clone(),
+        started_at: room.started_at.clone(),
+        finished_at: room.finished_at.clone(),
+        expires_at: room.expires_at.clone(),
+        timing_estimated: room.timing_estimated,
         revision: room.revision,
     }
 }
@@ -224,6 +232,62 @@ pub async fn join(
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "Игра не найдена"))?;
     Ok(Json(info(&room, &user)))
 }
+pub async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    valid_id(&id)?;
+    let id = id.to_ascii_lowercase();
+    let user = user(&state, &headers).await?;
+    if !database::delete_waiting_room(pool(&state)?, &id, &user)
+        .await
+        .map_err(unavailable)?
+    {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "Приглашение уже истекло или игра началась. Обновите список игр.",
+        ));
+    }
+    state.rooms.notify(&id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn profile(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<crate::profile::ProfileStats>, ApiError> {
+    let user = user(&state, &headers).await?;
+    let rooms = database::finished_friend_rooms(pool(&state)?, &user)
+        .await
+        .map_err(unavailable)?;
+    let profile = tokio::task::spawn_blocking(move || crate::profile::calculate(&rooms, &user))
+        .await
+        .map_err(unavailable)?
+        .map_err(unavailable)?;
+    Ok(Json(profile))
+}
+
+pub fn start_expiration(state: AppState) {
+    let Some(db) = state.db.clone() else {
+        return;
+    };
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(10));
+        loop {
+            interval.tick().await;
+            match database::expire_friend_rooms(&db).await {
+                Ok(ids) => {
+                    for id in ids {
+                        state.rooms.notify(&id);
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "room expiration failed"),
+            }
+        }
+    });
+}
+
 pub async fn upgrade(
     State(state): State<AppState>,
     Path(id): Path<String>,

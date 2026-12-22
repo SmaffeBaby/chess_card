@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, ArrowUpRight, Crown, Footprints, Trophy, X } from 'lucide-react';
+import { Activity, ArrowUpRight, Clock3, Crown, Footprints, Shuffle, Trophy, X } from 'lucide-react';
 import { defaultPieces } from 'react-chessboard';
 import { MatchComparison, PressureComparison } from '@/components/chess/MatchComparison';
 import { Button } from '@/components/ui/button';
+import { formatDuration } from '@/utils/duration';
 import { PIECE_NAMES } from '@/constants/cards';
-import type { ClassicStats, HistoryEntry, PieceStats } from '@/types/training';
+import type { ClassicStats, HistoryEntry, PieceStats, PlayerDecks } from '@/types/training';
 
 const pieceName = (code: string) => PIECE_NAMES[code[1].toLowerCase()] ?? 'Король';
 const sideName = (piece: PieceStats) => piece.initial_piece[0] === 'w' ? 'Белые' : 'Чёрные';
@@ -99,8 +100,16 @@ function PieceTable({ pieces, color }: { pieces: PieceStats[]; color: 'w' | 'b' 
   </section>;
 }
 
-export function MatchStatistics({ stats, outcome, onClose, cardMode = false, history, onOpenStep, stepDisabled }: { stats: ClassicStats; outcome: string | null; onClose: () => void; cardMode?: boolean } & GraphNavigation) {
+export function MatchStatistics({ stats, outcome, onClose, cardMode = false, history, onOpenStep, stepDisabled, startedAt, finishedAt, timingEstimated, shuffleCount = 0, playerDecks }: { startedAt?: number | null; finishedAt?: number | null; timingEstimated?: boolean; shuffleCount?: number; playerDecks?: PlayerDecks | null; stats: ClassicStats; outcome: string | null; onClose: () => void; cardMode?: boolean } & GraphNavigation) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!startedAt || finishedAt) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt, finishedAt]);
+  const totalMoves = stats.pieces.reduce((sum, piece) => sum + (piece.moves ?? 0), 0);
+  const duration = startedAt ? formatDuration(((finishedAt ?? now) - startedAt) / 1000) : '—';
   useEffect(() => {
     const element = dialog.current;
     element?.showModal();
@@ -123,7 +132,12 @@ export function MatchStatistics({ stats, outcome, onClose, cardMode = false, his
       <Button variant="outline" size="sm" aria-label="Закрыть статистику" onClick={onClose} autoFocus><X size={18} /></Button>
     </header>
     <div className="space-y-5 p-4 sm:p-6">
-      {stats.comparison && <MatchComparison comparison={stats.comparison} pieces={stats.pieces} cardMode={cardMode} />}
+      <div className={`grid grid-cols-2 gap-2 ${cardMode ? 'sm:grid-cols-3' : ''}`}>
+        <section className="rounded-xl border border-border bg-white/60 p-3"><p className="flex items-center gap-1.5 text-xs opacity-70"><Clock3 size={15} /> Время партии</p><p className="mt-1 text-lg font-semibold tabular-nums">{timingEstimated && startedAt ? '≈ ' : ''}{duration}</p></section>
+        <section className="rounded-xl border border-border bg-white/60 p-3"><p className="flex items-center gap-1.5 text-xs opacity-70"><Activity size={15} /> Всего ходов</p><p className="mt-1 text-lg font-semibold tabular-nums">{totalMoves}</p></section>
+        {cardMode && <section className="col-span-2 rounded-xl border border-border bg-white/60 p-3 sm:col-span-1"><p className="flex items-center gap-1.5 text-xs opacity-70"><Shuffle size={15} /> Перемешиваний колод</p><p className="mt-1 text-lg font-semibold tabular-nums">{shuffleCount}</p></section>}
+      </div>
+      {stats.comparison && <MatchComparison comparison={stats.comparison} pieces={stats.pieces} cardMode={cardMode} shuffles={playerDecks ? { white: playerDecks.white.shuffle_count, black: playerDecks.black.shuffle_count } : undefined} />}
       {stats.pressure && <PressureComparison pressure={stats.pressure} />}
       <div className="grid gap-3 sm:grid-cols-2">
         <section className="rounded-xl border border-[#d9c99f] bg-[#f4ead1] p-4">
