@@ -4,13 +4,13 @@ import { connectTrainingBoard } from '@/api/training';
 import type { TrainingConnection } from '@/api/training';
 import { CONNECTION_ERROR, INITIAL_FEN } from '@/constants/chess';
 import type { CaptureEvent, CheckConfirmation, GameMode, PlayingCard, TrainingCommand, TrainingPosition } from '@/types/training';
-import { findLegalMove, getAvailableCastling } from '@/utils/chess';
+import { getAvailableCastling } from '@/utils/chess';
 
 const initialPosition: TrainingPosition = {
   type: 'position', mode: '28card', fen: INITIAL_FEN, legal_moves: [], can_undo: false, can_redo: false,
   active_card: null, moves_remaining: 0, deck_remaining: 28, discard_count: 0,
   last_discard: null, shuffle_count: 0, can_draw: true, in_check: false,
-  restore_options: [], outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], player_decks: null, player_hands: null, can_end_series: false, can_redraw: false, redraws_used: null, moved_squares: [], captured_pieces: [], capture_moves: [], tactical_moves: [], history: [], history_index: 0, history_length: 0, classic_stats: null,
+  restore_options: [], queen_restore_used: false, outcome: null, danger_moves: [], checked_king: null, remaining_cards: [], discarded_cards: [], player_decks: null, player_hands: null, can_end_series: false, can_redraw: false, redraws_used: null, moved_squares: [], captured_pieces: [], capture_moves: [], tactical_moves: [], history: [], history_index: 0, history_length: 0, classic_stats: null,
 };
 
 export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
@@ -127,16 +127,14 @@ export function useTrainingBoard(roomId?: string, mode: GameMode = '28card') {
   }
   function move(source: string, target: string) {
     if (!canMove()) return false;
-    if (mode === 'classic') {
-      const candidates = position.legal_moves.filter(uci => uci.slice(0, 4) === source + target);
-      if (candidates.length > 1) {
-        setPromotionMoves(candidates);
-        setSelectedSquare(null);
-        return true;
-      }
+    const candidates = position.legal_moves.filter(uci => uci.slice(0, 4) === source + target);
+    if (candidates.some(uci => uci.length === 5)) {
+      setPromotionMoves(candidates);
+      setSelectedSquare(null);
+      return true;
     }
     const castle = castlingMoves.find(move => move.uci.startsWith(source) && move.rookSquare === target);
-    const uci = castle?.uci ?? findLegalMove(position.legal_moves, source, target);
+    const uci = castle?.uci ?? candidates[0];
     return uci ? playUci(uci) : false;
   }
   function selectRestoreRole(role: string) {

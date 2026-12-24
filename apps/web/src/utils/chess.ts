@@ -1,9 +1,7 @@
 import type { CSSProperties } from 'react';
 
 export function findLegalMove(legalMoves: string[], source: string, target: string) {
-  const candidates = legalMoves.filter(uci => uci.slice(0, 4) === source + target);
-  // Pawns promote to a queen by default.
-  return candidates.find(uci => uci.endsWith('q')) ?? candidates[0];
+  return legalMoves.find(uci => uci.slice(0, 4) === source + target);
 }
 
 const CASTLING_MOVES = [

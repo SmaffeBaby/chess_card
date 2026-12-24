@@ -26,6 +26,7 @@ export function MobileCardControls({ position, disabled, showHand, canChooseHand
         {card.rank}{suit.symbol}
       </span>
       <span className="min-w-0 flex-1 text-xs font-medium">Ходов осталось <strong className="block text-sm tabular-nums">{position.moves_remaining}</strong></span>
+      {card.rank === 'K' && position.queen_restore_used && <span className="max-w-[45%] text-xs">Возврат ферзя доступен после перемешивания</span>}
       {position.can_redraw && <Button variant="outline" size="sm" className="h-11 shrink-0 gap-1 px-2 text-xs" disabled={disabled} onClick={onRedraw}><ArrowLeftRight size={14} /> Заменить</Button>}
       {position.can_end_series && <Button variant="outline" size="sm" className="h-11 shrink-0 px-3 text-xs" disabled={disabled} onClick={onEndSeries}>Завершить серию</Button>}
     </> : handMode ? <>

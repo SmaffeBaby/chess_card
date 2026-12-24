@@ -16,11 +16,12 @@ const effects = {
   A: 'Два хода одной или разными фигурами.',
   J: 'Один ход или восстановление пешки, коня или слона.',
   Q: 'Один ход или восстановление фигуры, кроме ферзя и короля.',
-  K: 'Один ход или восстановление фигуры, кроме короля.',
+  K: 'Один ход или возврат любой фигуры, кроме короля. Ферзя можно вернуть один раз за колоду.',
 };
 
 interface HandOverlayProps {
   hand: HandView;
+  queenRestoreUsed: boolean;
   turn: PlayerColor;
   pending: boolean;
   error: string | null;
@@ -29,11 +30,20 @@ interface HandOverlayProps {
   onHide: () => void;
 }
 
-export function HandOverlay({ hand, turn, pending, error, onExchange, onPlay, onHide }: HandOverlayProps) {
+export function HandOverlay({ hand, turn, queenRestoreUsed, pending, error, onExchange, onPlay, onHide }: HandOverlayProps) {
   const [exchanging, setExchanging] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   const exchange = exchanging && hand.can_exchange;
   const selectedCard = hand.cards[selected[0]];
+
+  function hint() {
+    if (exchange) return `Выберите до двух карт · ${selected.length}/2`;
+    if (selectedCard?.rank === 'K' && queenRestoreUsed) return 'Один ход или возврат пешки, коня, слона или ладьи. Ферзя уже вернули.';
+    if (selectedCard) return effects[selectedCard.rank];
+    if (hand.can_exchange) return 'Можно заменить до двух карт или сразу сыграть.';
+    if (hand.count === 7) return 'Заменить карты снова можно после перемешивания вашей колоды.';
+    return 'Сыграйте любую карту из руки.';
+  }
 
   function select(index: number) {
     setSelected(current => {
@@ -49,8 +59,8 @@ export function HandOverlay({ hand, turn, pending, error, onExchange, onPlay, on
         <p className="text-[11px] font-semibold text-primary @min-[480px]:text-xs">{turn === 'white' ? 'Белые' : 'Чёрные'} · В руке · {hand.count}</p>
         <button type="button" title="Посмотреть доску" onClick={onHide} disabled={pending} className="flex items-center gap-1 min-h-9 rounded-md px-2 text-xs @min-[480px]:min-h-0 @min-[480px]:p-1 opacity-70 hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary @min-[480px]:text-xs">Доска <ChevronDown size={14} /></button>
       </div>
-      <h2 className="mt-1 shrink-0 text-base font-semibold leading-tight @min-[480px]:text-2xl">{exchange ? 'Какие карты заменить?' : hand.count === 7 && hand.can_exchange ? 'Новая рука' : 'Выберите карту хода'}</h2>
-      <p className="mt-1 shrink-0 text-[11px] leading-tight opacity-75 @min-[480px]:text-sm" aria-live="polite">{exchange ? `Выберите до двух карт · ${selected.length}/2` : selectedCard ? effects[selectedCard.rank] : hand.can_exchange ? 'Можно заменить до двух карт или сразу сыграть.' : 'Сыграйте любую карту из руки.'}</p>
+      <h2 className="mt-1 shrink-0 text-base font-semibold leading-tight @min-[480px]:text-2xl">{exchange ? 'Какие карты заменить?' : hand.count === 7 ? 'Новая рука' : 'Выберите карту хода'}</h2>
+      <p className="mt-1 shrink-0 text-[11px] leading-tight opacity-75 @min-[480px]:text-sm" aria-live="polite">{hint()}</p>
       <div className="my-1.5 flex min-h-0 flex-wrap justify-center gap-1.5 overflow-y-auto p-0.5 @min-[480px]:my-5 @min-[480px]:gap-2" role="group" aria-label="Выбор карты">
         {hand.cards.map((card, index) => {
           const suit = SUITS[card.suit];

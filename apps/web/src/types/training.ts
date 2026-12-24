@@ -92,6 +92,7 @@ export type TrainingPosition = {
   can_draw: boolean;
   in_check: boolean;
   restore_options: RestoreOption[];
+  queen_restore_used: boolean;
   outcome: string | null;
   danger_moves: string[];
   checked_king: string | null;

@@ -192,12 +192,19 @@ pub struct HandView {
     pub can_exchange: bool,
 }
 
-impl From<&Hand> for HandView {
-    fn from(hand: &Hand) -> Self {
-        Self {
+impl State {
+    fn can_exchange(&self, color: Color) -> bool {
+        let hand = self.hands.get(color);
+        // Only the first full hand leaves seven replacement cards in the draw pile.
+        hand.cards.len() == 7 && !hand.exchanged && self.deck_for(color).draw.len() == 7
+    }
+
+    fn hand_view(&self, color: Color) -> HandView {
+        let hand = self.hands.get(color);
+        HandView {
             cards: hand.cards.clone(),
             count: hand.cards.len(),
-            can_exchange: hand.cards.len() == 7 && !hand.exchanged,
+            can_exchange: self.can_exchange(color),
         }
     }
 }
@@ -261,6 +268,7 @@ pub struct GameView {
     pub can_draw: bool,
     pub in_check: bool,
     pub restore_options: Vec<RestoreOption>,
+    pub queen_restore_used: bool,
     pub outcome: Option<String>,
     pub danger_moves: Vec<String>,
     pub checked_king: Option<String>,
@@ -482,24 +490,33 @@ impl Game {
         self.state.moved_squares.clear();
         self.state.handover_fen = None;
     }
-    fn redraws_used(&self) -> PlayerRedraws {
-        let mut used = PlayerRedraws::default();
-        // A redraw spends the allowance of the deck that supplied the rejected card.
-        // Looking at the committed history also handles saved games and undo/redo.
-        for (before, after) in self
-            .past
+    // The action itself can trigger a shuffle, so charge it to the preceding deck.
+    // Committed history also covers saved games and undo/redo.
+    fn current_cycle_actions(&self) -> impl Iterator<Item = (Color, &HistoryAction)> {
+        self.past
             .iter()
             .zip(self.past.iter().skip(1).chain(std::iter::once(&self.state)))
-        {
-            if after
-                .event
-                .as_ref()
-                .is_some_and(|action| action.kind == "redraw")
-            {
+            .filter_map(|(before, after)| {
+                let action = after.event.as_ref()?;
                 let color = before.position.turn();
-                if before.deck_for(color).shuffles == self.state.deck_for(color).shuffles {
-                    used.mark_used(color);
-                }
+                (before.deck_for(color).shuffles == self.state.deck_for(color).shuffles)
+                    .then_some((color, action))
+            })
+    }
+
+    fn queen_restore_used(&self, player: Color) -> bool {
+        // A queen can only be restored on her original square.
+        let home = if player == Color::White { "d1" } else { "d8" };
+        self.current_cycle_actions().any(|(color, action)| {
+            color == player && action.kind == "restore" && action.to.as_deref() == Some(home)
+        })
+    }
+
+    fn redraws_used(&self) -> PlayerRedraws {
+        let mut used = PlayerRedraws::default();
+        for (color, action) in self.current_cycle_actions() {
+            if action.kind == "redraw" {
+                used.mark_used(color);
             }
         }
         used
@@ -586,8 +603,8 @@ impl Game {
                 && s.handover_fen.is_some()
                 && s.outcome.is_none(),
             player_hands: (self.mode == GameMode::SevenHands).then(|| PlayerHandViews {
-                white: HandView::from(&s.hands.white),
-                black: HandView::from(&s.hands.black),
+                white: s.hand_view(Color::White),
+                black: s.hand_view(Color::Black),
             }),
             can_redraw: redraws_used.is_some_and(|used| s.can_redraw(used)),
             redraws_used,
@@ -595,6 +612,8 @@ impl Game {
             can_draw: self.mode == GameMode::Cards && s.active.is_none() && s.outcome.is_none(),
             in_check: s.position.is_check(),
             restore_options: self.restore_options(),
+            queen_restore_used: self.mode != GameMode::Classic
+                && self.queen_restore_used(s.position.turn()),
             outcome: s.outcome.clone(),
             danger_moves: if can_move {
                 moves
@@ -717,8 +736,10 @@ impl Game {
     pub fn exchange_hand(&mut self, cards: &[Card]) -> Result<(), String> {
         let color = self.hand_turn()?;
         let hand = self.state.hands.get(color);
-        if hand.cards.len() != 7 || hand.exchanged {
-            return Err("Замена доступна один раз при получении новой руки".into());
+        if !self.state.can_exchange(color) {
+            return Err(
+                "Заменить карты можно только перед розыгрышем первой семёрки колоды".into(),
+            );
         }
         if cards.is_empty()
             || cards.len() > 2
@@ -1022,6 +1043,9 @@ impl Game {
         };
         if !s.captured.contains(&piece) {
             return Err("Такой потерянной фигуры нет".into());
+        }
+        if role == Role::Queen && self.queen_restore_used(piece.color) {
+            return Err("Ферзя уже восстанавливали. Дождитесь перемешивания своей колоды.".into());
         }
         if Board::new().piece_at(square) != Some(piece)
             || s.position.board().piece_at(square).is_some()
@@ -1967,6 +1991,95 @@ mod balanced_card_tests {
     }
 
     #[test]
+    fn queen_restoration_is_limited_per_player_and_deck_cycle() {
+        let mut game = custom("3r3k/8/8/8/8/8/8/7K w - - 0 1", Rank::K);
+        game.state.captured.extend([
+            Piece {
+                color: Color::White,
+                role: Role::Queen,
+            },
+            Piece {
+                color: Color::White,
+                role: Role::Knight,
+            },
+            Piece {
+                color: Color::Black,
+                role: Role::Queen,
+            },
+        ]);
+        game.restore("q", "d1").unwrap();
+        assert!(!game.view().queen_restore_used);
+        game.undo();
+        assert!(!game.view().queen_restore_used);
+        game.redo();
+        assert!(game.queen_restore_used(Color::White));
+
+        draw(&mut game, Rank::J);
+        game.play("d8d1", true).unwrap();
+        draw(&mut game, Rank::J);
+        game.play("h1h2", true).unwrap();
+        draw(&mut game, Rank::Q);
+        game.play("d1d8", true).unwrap();
+        draw(&mut game, Rank::K);
+        let mut game: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        let view = game.view();
+        assert!(view.queen_restore_used);
+        assert!(view.restore_options.iter().all(|option| option.role != "q"));
+        assert!(game.restore("q", "d1").is_err());
+        assert_eq!(game.view().history_index, view.history_index);
+        game.restore("n", "b1").unwrap();
+        draw(&mut game, Rank::K);
+        game.play("d8c8", true).unwrap();
+
+        // Exhaust the draw pile and force K as the first draw of the new cycle.
+        game.state.deck.draw.clear();
+        game.state.deck.discard.retain(|card| card.rank == Rank::K);
+        game.draw_card().unwrap();
+        assert_eq!(game.state.deck.shuffles, 1);
+        assert!(!game.view().queen_restore_used);
+        game.restore("q", "d1").unwrap();
+        draw(&mut game, Rank::K);
+        game.restore("q", "d8").unwrap();
+        assert!(game.queen_restore_used(Color::Black));
+        assert!(game.queen_restore_used(Color::White));
+    }
+
+    #[test]
+    fn card_modes_offer_all_four_promotions() {
+        for mode in [GameMode::Cards, GameMode::SevenHands] {
+            for (fen, path, target) in [
+                ("4k3/P7/8/8/8/8/8/4K3 w - - 0 1", "a7a8", Square::A8),
+                ("4k3/8/8/8/8/8/1p6/R3K3 b - - 0 1", "b2a1", Square::A1),
+            ] {
+                let mut game = Game::new(mode);
+                game.state.position = fen
+                    .parse::<Fen>()
+                    .unwrap()
+                    .into_position(CastlingMode::Standard)
+                    .unwrap();
+                let color = game.state.position.turn();
+                if mode == GameMode::SevenHands {
+                    game.play_hand_card(game.state.hands.get(color).cards[0])
+                        .unwrap();
+                } else {
+                    draw(&mut game, Rank::J);
+                }
+                let legal = game.view().legal_moves;
+                for role in [Role::Queen, Role::Rook, Role::Bishop, Role::Knight] {
+                    let uci = format!("{path}{}", role.char());
+                    assert!(legal.contains(&uci));
+                    game.play(&uci, true).unwrap();
+                    assert_eq!(
+                        game.state.position.board().piece_at(target),
+                        Some(Piece { color, role })
+                    );
+                    game.undo();
+                }
+            }
+        }
+    }
+
+    #[test]
     fn card_statistics_count_captures_and_restart_streak_after_restoration() {
         let mut game = custom("2r1k3/8/8/2pp4/3p4/4P3/8/4K3 w - - 0 1", Rank::Four);
         assert!(game.play("e3d4", false).unwrap().is_some());
@@ -2615,11 +2728,21 @@ mod seven_hands_tests {
             }
             if turn == 12 {
                 assert_eq!(game.state.hands.white.cards.len(), 7);
-                assert!(game.view().player_hands.unwrap().white.can_exchange);
+                assert!(!game.view().player_hands.unwrap().white.can_exchange);
                 assert_eq!(game.state.hands.black.cards.len(), 1);
                 assert_eq!(game.state.deck.draw.len(), 0);
             }
+            if turn == 13 || turn == 14 {
+                // Black skipped the initial exchange, white used it. Neither can exchange now.
+                let color = game.state.position.turn();
+                let cards = game.state.hands.get(color).cards[..2].to_vec();
+                assert!(!game.state.can_exchange(color));
+                assert!(game.exchange_hand(&cards).is_err());
+                assert_eq!(game.state.deck_for(color).shuffles, 0);
+            }
             if turn == 26 {
+                let hands = game.view().player_hands.unwrap();
+                assert!(hands.white.can_exchange && !hands.black.can_exchange);
                 assert_eq!(game.state.deck.shuffles, 1);
                 assert_eq!(game.state.black_deck.as_ref().unwrap().shuffles, 0);
             }
@@ -2661,23 +2784,31 @@ mod seven_hands_tests {
     }
 
     #[test]
-    fn exchange_with_empty_draw_pile_recycles_discard_but_not_rejected_cards() {
+    fn restoring_the_queen_with_the_last_card_spends_the_old_cycle() {
         let mut game = Game::new(GameMode::SevenHands);
-        game.state.deck.discard = std::mem::take(&mut game.state.deck.draw);
-        let rejected = game.state.hands.white.cards[..2].to_vec();
-        game.exchange_hand(&rejected).unwrap();
+        game.state.position = "7k/8/8/8/8/8/8/7K w - - 0 1"
+            .parse::<Fen>()
+            .unwrap()
+            .into_position(CastlingMode::Standard)
+            .unwrap();
+        game.state.captured.push(Piece {
+            color: Color::White,
+            role: Role::Queen,
+        });
+        let deck = &mut game.state.deck;
+        deck.discard.append(&mut deck.draw);
+        deck.discard.append(&mut game.state.hands.white.cards);
+        let index = deck
+            .discard
+            .iter()
+            .position(|card| card.rank == Rank::K)
+            .unwrap();
+        let king = deck.discard.remove(index);
+        game.state.hands.white.cards.push(king);
+        game.play_hand_card(king).unwrap();
+        game.restore("q", "d1").unwrap();
         assert_eq!(game.state.deck.shuffles, 1);
-        assert_eq!(game.state.deck.draw.len(), 7);
-        assert!(game.state.deck.discard.is_empty());
-        assert!(
-            rejected
-                .iter()
-                .all(|card| game.state.deck.draw.contains(card))
-        );
-        assert!(
-            rejected
-                .iter()
-                .all(|card| !game.state.hands.white.cards.contains(card))
-        );
+        assert!(!game.queen_restore_used(Color::White));
+        assert!(game.state.can_exchange(Color::White));
     }
 }

@@ -122,7 +122,7 @@ export function GameBoard({ roomId, initialRoom, mode = '28card' }: { roomId?: s
             onSelectionChange={square => { if (!preview) board.setSelectedSquare(square); }}
             onMove={(source, target) => !preview && board.move(source, target)}
           />
-          {showHand && hand && <HandOverlay key={handKey} hand={hand} turn={turnColor} pending={board.pending} error={board.error}
+          {showHand && hand && <HandOverlay key={handKey} hand={hand} turn={turnColor} queenRestoreUsed={board.position.queen_restore_used} pending={board.pending} error={board.error}
             onExchange={board.exchangeHand} onPlay={board.playHandCard} onHide={() => setHiddenHandKey(handKey)} />}
           {handMode && !board.reviewing && !preview && board.position.active_card && selectedAction?.kind === 'draw' && <div key={board.position.history_index} aria-hidden="true" className="hand-played pointer-events-none absolute inset-0 z-20 grid place-items-center sm:rounded-xl bg-[#12251d]/75">
             <PlayingCard card={board.position.active_card} responsive />
